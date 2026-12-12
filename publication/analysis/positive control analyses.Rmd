@@ -496,7 +496,11 @@ effects = list(
   "coherence effect, visibility" =
     list(draws = mu[, "coh_z"] - 0.5 * mu[, "coh_z:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
   "coherence x accuracy x scale (coherence x accuracy, confidence - visibility)" =
-    list(draws = mu[, "coh_z:acc_c:scale_c"], prior_sd = 1))
+    list(draws = mu[, "coh_z:acc_c:scale_c"], prior_sd = 1),
+  "coherence x accuracy, confidence (slope correct - slope incorrect)" =
+    list(draws = mu[, "coh_z:acc_c"] + 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
+  "coherence x accuracy, visibility (slope correct - slope incorrect)" =
+    list(draws = mu[, "coh_z:acc_c"] - 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)))
 
 est_ratings = imap_dfr(effects, ~ tibble(effect = .y,
                                          mean = mean(.x$draws),
