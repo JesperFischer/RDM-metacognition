@@ -483,21 +483,19 @@ fit_ratings$diagnostic_summary()
 mu = unclass(fit_ratings$draws("mu", format = "matrix"))
 colnames(mu) = colnames(X)
 
-# scale_c = 0.5 for confidence, -0.5 for visibility
+# scale_c = 0.5 for confidence, -0.5 for visibility; acc_c = 0.5 correct, -0.5 incorrect
+# coherence slope in a cell: coh_z + acc_c*coh_z:acc_c + scale_c*coh_z:scale_c + acc_c*scale_c*coh_z:acc_c:scale_c
+# reported from the 3-way interaction, to the 2-way (scale difference in slope, per accuracy), to the 1-way slopes
 effects = list(
-  "accuracy x scale (accuracy effect, confidence - visibility)" =
-    list(draws = mu[, "acc_c:scale_c"], prior_sd = 1),
-  "accuracy effect, confidence" =
-    list(draws = mu[, "acc_c"] + 0.5 * mu[, "acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
-  "accuracy effect, visibility" =
-    list(draws = mu[, "acc_c"] - 0.5 * mu[, "acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
-  "coherence effect, confidence" =
-    list(draws = mu[, "coh_z"] + 0.5 * mu[, "coh_z:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
-  "coherence effect, visibility" =
-    list(draws = mu[, "coh_z"] - 0.5 * mu[, "coh_z:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
-  "coherence x accuracy x scale (coherence x accuracy, confidence - visibility)" =
+  # 3-way
+  "coherence x accuracy x scale" =
     list(draws = mu[, "coh_z:acc_c:scale_c"], prior_sd = 1),
-  # coherence slope per accuracy x scale cell: coh_z + acc_c*coh_z:acc_c + scale_c*coh_z:scale_c + acc_c*scale_c*coh_z:acc_c:scale_c
+  # 2-way: coherence slope, confidence - visibility
+  "coherence slope, confidence - visibility, correct" =
+    list(draws = mu[, "coh_z:scale_c"] + 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2)),
+  "coherence slope, confidence - visibility, incorrect" =
+    list(draws = mu[, "coh_z:scale_c"] - 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2)),
+  # 1-way: coherence slope per cell
   "coherence slope, confidence, correct" =
     list(draws = mu[, "coh_z"] + 0.5 * mu[, "coh_z:acc_c"] + 0.5 * mu[, "coh_z:scale_c"] + 0.25 * mu[, "coh_z:acc_c:scale_c"],
          prior_sd = sqrt(1^2 + 0.5^2 + 0.5^2 + 0.25^2)),
@@ -520,13 +518,15 @@ est_ratings
 ```
 
 **Write-up:** In a joint Bayesian mixed effects ordered beta regression of confidence and
-visibility ratings, the effect of choice accuracy was larger on confidence than on visibility
-ratings (accuracy × scale interaction, `r fmt_effect(est_ratings, 1)`). Correct choices were
-followed by higher confidence ratings (`r fmt_effect(est_ratings, 2)`), whereas the effect of
-accuracy on visibility ratings was `r fmt_effect(est_ratings, 3)`. Both confidence
-(`r fmt_effect(est_ratings, 4)`) and visibility ratings (`r fmt_effect(est_ratings, 5)`) increased
-with coherence (logit scale; accuracy effects at the participant's mean coherence, coherence
-effects per SD of coherence, averaged over accuracy).
+visibility ratings, the difference in the coherence slope between correct and incorrect choices
+was compared between confidence and visibility ratings (coherence × accuracy × scale, confidence
+− visibility, `r fmt_effect(est_ratings, 1)`). For correct choices, the coherence slope was
+`r fmt_effect(est_ratings, 2)` for confidence relative to visibility, and for incorrect choices
+`r fmt_effect(est_ratings, 3)`. Confidence increased with coherence for correct choices
+(`r fmt_effect(est_ratings, 4)`), and for incorrect choices the effect of coherence was
+`r fmt_effect(est_ratings, 5)`. Visibility increased with coherence for correct choices
+(`r fmt_effect(est_ratings, 6)`), and for incorrect choices the effect of coherence was
+`r fmt_effect(est_ratings, 7)` (logit scale per SD of coherence).
 
 ```{r}
 ratings %>%
