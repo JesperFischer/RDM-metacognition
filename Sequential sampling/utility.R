@@ -7,7 +7,7 @@ load_data = function(){
   df = data.frame()
   for(path in paths){
     print(path)
-    subjectID = strsplit(path, '/')[[1]][[9]]
+    subjectID = strsplit(path, '/')[[1]][[7]]
     
     
     dd = read.csv(path) %>% mutate(X = NULL) %>% 
@@ -17,19 +17,25 @@ load_data = function(){
              D = ifelse(dots.direction == 270,-1,1),
              stim = ifelse(dots.direction == 270, -coherence,coherence)) %>%
       mutate(ACC = ifelse(resp == 1 & stim > 0, 1,
-                          ifelse(resp == 0 & stim < 0, 1,0))) %>% filter(Trialtype == "Main") %>% 
-      filter(SR_conf != "None") %>% filter(scale == "conf")
+                          ifelse(resp == 0 & stim < 0, 1,0)))
+      # filter(Trialtype == "Main") %>% 
+      # filter(SR_conf != "None") %>% filter(scale == "conf")
     
     if ("sub" %in% names(dd)) {
       names(dd)[names(dd) == "sub"] = "subject"
     }
     
+    # dd = dd %>% mutate(SR_conf = as.numeric(SR_conf)) %>%
+    #   rename(X = stim, RT = RTdec, Correct = cor, Y = resp, Confidence = SR_conf) %>% mutate(subject = as.numeric(sub(".*sub(\\d{3})\\.csv$", "\\1", path))) %>% 
+    #   select(X,Correct,Y,RT,Confidence,scale,D, coherence,Trialtype,ACC,RTrating,
+    #          interval,interTrial.interval,
+    #          subject,age,gender,ID)
+    
     dd = dd %>% mutate(SR_conf = as.numeric(SR_conf)) %>%
-      rename(X = stim, RT = RTdec, Correct = cor, Y = resp, Confidence = SR_conf) %>% mutate(subject = as.numeric(sub(".*sub(\\d{3})\\.csv$", "\\1", path))) %>% 
+      rename(X = stim, RT = RTdec, Correct = cor, Y = resp, Confidence = SR_conf) %>%
       select(X,Correct,Y,RT,Confidence,scale,D, coherence,Trialtype,ACC,RTrating,
              interval,interTrial.interval,
-             subject,age,gender,ID)
-    
+             subject,age,gender,ID,dotlife)
     
     df = rbind(df,dd)
   }
@@ -347,6 +353,8 @@ fit_model_ss = function(df,
                         model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Single Subject.stan")),
                         samples = 1000){
   
+  model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Single Subject nolapse.stan"))
+  samples = 1000
   
   datastan = list(N = nrow(df),
                   a = df$Y,
@@ -370,6 +378,37 @@ fit_model_ss = function(df,
     adapt_delta = 0.95,
     max_treedepth = 12,
     parallel_chains = 4)
+  
+  
+  model2 = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","test","newer_r_above0.stan"))
+  
+  fit2 <-model2$sample(
+    data = datastan,
+    refresh = 100,
+    iter_sampling = samples,
+    iter_warmup = samples,
+    adapt_delta = 0.95,
+    max_treedepth = 12,
+    parallel_chains = 4)
+  
+  
+  model3 = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","test","newer_r_above0_noact.stan"))
+  
+  fit3 <-model3$sample(
+    data = datastan,
+    refresh = 100,
+    iter_sampling = samples,
+    iter_warmup = samples,
+    adapt_delta = 0.95,
+    max_treedepth = 12,
+    parallel_chains = 4)
+  
+  loo3 = fit3$loo()  
+  loo2 = fit2$loo()
+  loo1 = fit$loo()  
+  
+  loo::loo_compare(list(new = loo2, old = loo1,noact = loo3))
+  
   
   if(grepl("Single Subject",model$stan_file())){
     fit$save_object(here::here("Sequential sampling","Fits","Single Subject",paste0("fit_",unique(df$ID),".rds")))
@@ -692,9 +731,21 @@ fit_model_hier = function(dd,
 fit_model_hier_nolapse = function(dd,
                           model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Hierarchical_nolapse.stan")),
                           samples = 1000){
+  
+  
   model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Hierarchical_nolapse_clamped.stan"))
+  model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Hierarchical_nolapse_clamped_no_probcor.stan"))
+  model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Hierarchical_nolapse_clamped_prob_r_0.stan"))
+  model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","Hierarchical_nolapse_clamped_prob_r_0_real.stan"))
+  
+  
+  model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","test","above0.stan"))
+  # model = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","test","ss.stan"))
+  # dd = dd %>% mutate(S_id = as.numeric(as.factor(ID)))%>% filter(S_id < 20)
   
   samples = 1000
+  
+  dd = dd %>% mutate(conf_wait = dd$interval - dd$RT- 0.05) %>% filter(conf_wait > 0) 
   
   datastan = list(N = nrow(dd),
                   S = length(unique(dd$ID)),
@@ -704,13 +755,14 @@ fit_model_hier_nolapse = function(dd,
                   RT = dd$RT,
                   D = dd$D,
                   C = dd$Confidence,
-                  X = dd$X * dd$D,
-                  XD = dd$X,
+                  # X = dd$X * dd$D,
+                  # XD = dd$X,
+                  X = dd$X,
                   minRT = min(dd$RT),
                   ACC = dd$Correct,
-                  interval = dd$interval)
+                  interval = dd$conf_wait)
   
-  pf = model$pathfinder(data = datastan, psis_resample = F, calculate_lp = F)
+  # pf = model$pathfinder(data = datastan, psis_resample = F, calculate_lp = F)
   
   
   fit <-model$sample(
@@ -719,11 +771,11 @@ fit_model_hier_nolapse = function(dd,
     iter_sampling = samples,
     iter_warmup = samples,
     adapt_delta = 0.99,
-    init = pf,
+    init = 0,
     max_treedepth = 12,
     parallel_chains = 4)
   
-  fit$save_object(here::here("Sequential sampling","Fits","Hierarchical","Hierarchical_nolapse_39_clamped.rds"))
+  fit$save_object(here::here("Sequential sampling","Fits","Hierarchical","Hierarchical_nolapse_all_clamped_prob_r_0_reaLSl2.rds"))
   
   if(grepl("Hierarchical",model$stan_file())){
     
@@ -851,7 +903,7 @@ pp_hier_nolapse = function(fit,df,n_bins){
       mutate(draw = 1:n()) %>% 
       mutate(x = list(seq(-1,1,by = 0.1))) %>% 
       unnest() %>% 
-      mutate(interval = mean(df$interval)) %>% 
+      mutate(interval = 2) %>% 
       unnest() %>% 
       group_by(draw) %>% 
       mutate(p = psycho(x, beta,sigma_e,sigma_k)) %>% 
@@ -877,8 +929,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         summarize(
           name = "Type-1",
           mean = mean(p, na.rm = T),
-          q5 = quantile(p, 0.05),
-          q95 = quantile(p, 0.95),
+          q5 = quantile(p, 0.025),
+          q95 = quantile(p, 0.975),
           .groups = "drop"
         ),
       pred_data_group %>%
@@ -886,8 +938,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         group_by(x, action) %>%
         summarize(name = "Confidence",
                   mean = mean(conf_mu, na.rm = T),
-                  q5 = quantile(conf_mu, 0.05),
-                  q95 = quantile(conf_mu, 0.95),
+                  q5 = quantile(conf_mu, 0.025),
+                  q95 = quantile(conf_mu, 0.975),
                   .groups = "drop")
     ) 
     
@@ -969,24 +1021,26 @@ pp_hier_nolapse = function(fit,df,n_bins){
     bounds=df %>% group_by(ID) %>% summarize(min = min(X)-0.05, max = max(X)+0.05, by = ((max-min) / 20))
     
     
-    
-    pred_subj = inner_join(as_draws_df(fit$draws(c(  "beta",
-                                                     "sigma_e",
-                                                     "sigma_k",
-                                                     "sigma_m",
-                                                     "meta_bias",
-                                                     "confprec",
-                                                     "sigmam_beta",
-                                                     "meta_bias_beta"
+    subj_esti = as_draws_df(fit$draws(c(  "beta",
+                                          "sigma_e",
+                                          "sigma_k",
+                                          "sigma_m",
+                                          "meta_bias",
+                                          "confprec",
+                                          "sigmam_beta",
+                                          "meta_bias_beta"
     ))) %>% select(-contains(".")) %>% 
       mutate(draw = 1:n()) %>% 
+      filter(draw == 1:4000) %>% 
       pivot_longer(-draw) %>% 
       mutate(
         sub_idx = str_extract(name, "(?<=\\[)\\d+(?=\\])") %>% as.integer(),
         param   = str_remove(name, "\\[\\d+\\]"),
         ID  = subs[sub_idx],
         name = NULL
-      ),bounds) %>% 
+      )
+    
+    pred_subj = inner_join(subj_esti,bounds) %>% 
       pivot_wider(names_from = "param", values_from = "value") %>% 
       group_by(ID) %>% 
       mutate(x = list(seq(unique(min),unique(max),by = unique(by)))) %>% 
@@ -999,7 +1053,7 @@ pp_hier_nolapse = function(fit,df,n_bins){
       rowwise() %>% 
       mutate(action = rbinom(1,1,p)) %>% 
       unnest() %>% 
-      rowwise() %>% 
+      rowwise() %>%
       mutate(conf_mu = ifelse(action == 1,
                               confs(1,x,beta, sigma_e, sigma_k,sigma_m + interval * sigmam_beta ),
                               confs(0,x,beta, sigma_e, sigma_k,sigma_m+ interval * sigmam_beta ))) %>% 
@@ -1015,8 +1069,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         summarize(
           name = "Type-1",
           mean = mean(p, na.rm = T),
-          q5 = quantile(p, 0.05),
-          q95 = quantile(p, 0.95),
+          q5 = quantile(p, 0.025),
+          q95 = quantile(p, 0.975),
           .groups = "drop"
         ),
       pred_subj %>%
@@ -1024,8 +1078,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         group_by(x,ID, action) %>%
         summarize(name = "Confidence",
                   mean = mean(conf_mu, na.rm = T),
-                  q5 = quantile(conf_mu, 0.05),
-                  q95 = quantile(conf_mu, 0.95),
+                  q5 = quantile(conf_mu, 0.025),
+                  q95 = quantile(conf_mu, 0.975),
                   .groups = "drop")
     )  %>% mutate(variable = name, name = NULL)
     
@@ -1104,8 +1158,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         select(ID,name,value) %>% distinct() %>% 
         mutate(name = ifelse(name == "sigma_e","S_e",ifelse(name == "sigma_m","S_m",ifelse(name == "sigma_k","S_c",name)))) %>% 
         group_by(name) %>% summarize(mean = mean(value, na.rm = T),
-                                     q5 = quantile(value,0.05, na.rm = T),
-                                     q95 = quantile(value,0.95, na.rm = T)) %>% 
+                                     q5 = quantile(value,0.025, na.rm = T),
+                                     q95 = quantile(value,0.975, na.rm = T)) %>% 
         mutate(label = paste0(name," = ",round(mean,2)," [",round(q5,2)," ; ",round(q95,2),"]")) %>% 
         mutate(variable = "Confidence") %>% mutate(param = c(0,0.15,0.3))
       
@@ -1197,15 +1251,14 @@ pp_hier_nolapse = function(fit,df,n_bins){
     
     
     
-    
-    pred_subj = inner_join(as_draws_df(fit$draws(c(  "beta",
-                                                     "sigma_e",
-                                                     "sigma_k",
-                                                     "sigma_m",
-                                                     "meta_bias",
-                                                     "confprec",
-                                                     "sigmam_beta",
-                                                     "meta_bias_beta"
+    pred_subj_esti = as_draws_df(fit$draws(c(  "beta",
+                                               "sigma_e",
+                                               "sigma_k",
+                                               "sigma_m",
+                                               "meta_bias",
+                                               "confprec",
+                                               "sigmam_beta",
+                                               "meta_bias_beta"
     ))) %>% select(-contains(".")) %>% 
       mutate(draw = 1:n()) %>% 
       pivot_longer(-draw) %>% 
@@ -1214,7 +1267,10 @@ pp_hier_nolapse = function(fit,df,n_bins){
         param   = str_remove(name, "\\[\\d+\\]"),
         ID  = subs[sub_idx],
         name = NULL
-      ),bounds) %>% 
+      )
+    
+    
+    pred_subj = inner_join(pred_subj_esti,bounds) %>% 
       pivot_wider(names_from = "param", values_from = "value") %>% 
       group_by(ID) %>% 
       mutate(x = list(seq(-1,1,by = 0.05))) %>% 
@@ -1242,8 +1298,8 @@ pp_hier_nolapse = function(fit,df,n_bins){
         summarize(
           name = "Type-1",
           mean = mean(p, na.rm = T),
-          q5 = quantile(p, 0.05),
-          q95 = quantile(p, 0.95),
+          q5 = quantile(p, 0.025),
+          q95 = quantile(p, 0.975),
           .groups = "drop"
         ),
       pred_subj %>%
@@ -1251,25 +1307,77 @@ pp_hier_nolapse = function(fit,df,n_bins){
         group_by(ID,x, action) %>%
         summarize(name = "Confidence",
                   mean = mean(conf_mu, na.rm = T),
-                  q5 = quantile(conf_mu, 0.05),
-                  q95 = quantile(conf_mu, 0.95),
+                  q5 = quantile(conf_mu, 0.025),
+                  q95 = quantile(conf_mu, 0.975),
                   .groups = "drop")
     )  %>% mutate(variable = name, name = NULL)
     
     
     
     
-    average_sub_average_group = df1_sub %>% group_by(x,variable,action) %>% summarize(mean = mean(mean), q5 = mean(q5),q95 = mean(q95)) %>% 
-      ggplot(aes(x = x, y = mean, col = action))+geom_line()+geom_ribbon(aes(ymin  = q5, ymax = q95, fill = action), alpha = 0.5)+
-      geom_pointrange(data = behplot%>% filter(name != "RT") %>% rename(variable = name), aes(x = X, y = mean, ymin = q5, ymax = q95, fill = action),
-                      shape = 21, color = "black", alpha = 0.5)+
-      theme_classic(base_size = 14) +
-      labs(color = "action", fill = "action",
-           y = "P(a=1) Or P(a=D)", x = "Signed Stimulus (XD)") +
+    average_sub_average_group = df1_sub %>% 
+      group_by(x, variable, action) %>% 
+      summarize(
+        mean = mean(mean),
+        q5 = mean(q5),
+        q95 = mean(q95)
+      ) %>% 
+      ggplot(aes(x = x, y = mean, col = action)) +
+      geom_line() +
+      geom_ribbon(
+        aes(ymin = q5, ymax = q95, fill = action),
+        alpha = 0.5
+      ) +
+      geom_pointrange(
+        data = behplot %>% 
+          filter(name != "RT") %>% 
+          rename(variable = name),
+        aes(
+          x = X, y = mean, ymin = q5, ymax = q95,
+          fill = action
+        ),
+        shape = 21, color = "black", alpha = 0.5
+      ) +
+      theme_classic(base_size = 20) +
+      labs(
+        color = "Action",
+        fill = "Action",
+        y = "P(a=1) Or P(a=D)",
+        x = "Stimulus Coherence (X)"
+      ) +
+      scale_color_discrete(
+        breaks = c("down", "up"),
+        labels = c("Down", "Up")
+      ) +
+      scale_fill_discrete(
+        breaks = c("down", "up"),
+        labels = c("Down", "Up")
+      ) +
+      scale_color_manual(
+        name = "Action",
+        breaks = c("down", "up"),
+        labels = c("Down", "Up"),
+        values = c(
+          "down" = "#0072B2",  # blue
+          "up"   = "#E69F00"   # orange
+        )
+      ) +
+      scale_fill_manual(
+        name = "Action",
+        breaks = c("down", "up"),
+        labels = c("Down", "Up"),
+        values = c(
+          "down" = "#0072B2",
+          "up"   = "#E69F00"
+        )
+      )+
       geom_vline(xintercept = 0, linetype = 2) +
-      # labs(subtitle = name)+
-      facet_wrap(~variable, ncol = 1, scales = "free")
+      facet_wrap(~variable, ncol = 1, scales = "free")+
+      theme(legend.position = "top")
     
+    average_sub_average_group
+    
+    ggsave(here::here("Sequential sampling" , "figures","average_sub_group.png"),average_sub_average_group, dpi = 300, width = 8, height = 8)
     
     
     
@@ -1372,8 +1480,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       summarize(
         name = "Type-1",
         mean = mean(p, na.rm = T),
-        q5 = quantile(p, 0.05),
-        q95 = quantile(p, 0.95),
+        q5 = quantile(p, 0.025),
+        q95 = quantile(p, 0.975),
         .groups = "drop"
       ),
     pred_data_group %>%
@@ -1381,8 +1489,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       group_by(x, action) %>%
       summarize(name = "Confidence",
                 mean = mean(conf_mu, na.rm = T),
-                q5 = quantile(conf_mu, 0.05),
-                q95 = quantile(conf_mu, 0.95),
+                q5 = quantile(conf_mu, 0.025),
+                q95 = quantile(conf_mu, 0.975),
                 .groups = "drop")
   ) 
   
@@ -1462,15 +1570,14 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
   
   bounds=df %>% group_by(ID) %>% summarize(min = min(X)-0.05, max = max(X)+0.05, by = ((max-min) / 20))
   
-  
-  pred_subj = inner_join(as_draws_df(fit$draws(c(  "beta",
-                                                   "sigma_e",
-                                                   "sigma_k",
-                                                   "sigma_m",
-                                                   "meta_bias",
-                                                   "confprec",
-                                                   "sigmam_beta",
-                                                   "meta_bias_beta"
+  subj_esti = as_draws_df(fit$draws(c(  "beta",
+                                        "sigma_e",
+                                        "sigma_k",
+                                        "sigma_m",
+                                        "meta_bias",
+                                        "confprec",
+                                        "sigmam_beta",
+                                        "meta_bias_beta"
   ))) %>% select(-contains(".")) %>% 
     mutate(draw = 1:n()) %>% 
     pivot_longer(-draw) %>% 
@@ -1479,7 +1586,10 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       param   = str_remove(name, "\\[\\d+\\]"),
       ID  = subs[sub_idx],
       name = NULL
-    ),bounds) %>% 
+    )
+  
+  
+  pred_subj = inner_join(subj_esti,bounds) %>% 
     pivot_wider(names_from = "param", values_from = "value") %>% 
     group_by(ID) %>% 
     mutate(x = list(seq(unique(min),unique(max),by = unique(by)))) %>% 
@@ -1507,8 +1617,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       summarize(
         name = "Type-1",
         mean = mean(p, na.rm = T),
-        q5 = quantile(p, 0.05),
-        q95 = quantile(p, 0.95),
+        q5 = quantile(p, 0.025),
+        q95 = quantile(p, 0.975),
         .groups = "drop"
       ),
     pred_subj %>%
@@ -1516,8 +1626,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       group_by(ID,x, action) %>%
       summarize(name = "Confidence",
                 mean = mean(conf_mu, na.rm = T),
-                q5 = quantile(conf_mu, 0.05),
-                q95 = quantile(conf_mu, 0.95),
+                q5 = quantile(conf_mu, 0.025),
+                q95 = quantile(conf_mu, 0.975),
                 .groups = "drop")
   )  %>% mutate(variable = name, name = NULL)
   
@@ -1594,8 +1704,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       select(ID,name,value) %>% distinct() %>% 
       mutate(name = ifelse(name == "sigma_e","S_e",ifelse(name == "sigma_m","S_m",ifelse(name == "sigma_k","S_c",name)))) %>% 
       group_by(name) %>% summarize(mean = mean(value, na.rm = T),
-                                   q5 = quantile(value,0.05, na.rm = T),
-                                   q95 = quantile(value,0.95, na.rm = T)) %>% 
+                                   q5 = quantile(value,0.025, na.rm = T),
+                                   q95 = quantile(value,0.975, na.rm = T)) %>% 
       mutate(label = paste0(name," = ",round(mean,2)," [",round(q5,2)," ; ",round(q95,2),"]")) %>% 
       mutate(variable = "Confidence") %>% mutate(param = c(0,0.15,0.3))
     
@@ -1686,16 +1796,14 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
   ) 
   
   
-  
-  
-  pred_subj = inner_join(as_draws_df(fit$draws(c(  "beta",
-                                                   "sigma_e",
-                                                   "sigma_k",
-                                                   "sigma_m",
-                                                   "meta_bias",
-                                                   "confprec",
-                                                   "sigmam_beta",
-                                                   "meta_bias_beta"
+  subj_esti = as_draws_df(fit$draws(c(  "beta",
+                                        "sigma_e",
+                                        "sigma_k",
+                                        "sigma_m",
+                                        "meta_bias",
+                                        "confprec",
+                                        "sigmam_beta",
+                                        "meta_bias_beta"
   ))) %>% select(-contains(".")) %>% 
     mutate(draw = 1:n()) %>% 
     pivot_longer(-draw) %>% 
@@ -1704,7 +1812,9 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       param   = str_remove(name, "\\[\\d+\\]"),
       ID  = subs[sub_idx],
       name = NULL
-    ),bounds) %>% 
+    )
+  
+  pred_subj = inner_join(subj_esti,bounds) %>% 
     pivot_wider(names_from = "param", values_from = "value") %>% 
     group_by(ID) %>% 
     mutate(x = list(seq(-1,1,by = 0.05))) %>% 
@@ -1732,8 +1842,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       summarize(
         name = "Type-1",
         mean = mean(p, na.rm = T),
-        q5 = quantile(p, 0.05),
-        q95 = quantile(p, 0.95),
+        q5 = quantile(p, 0.025),
+        q95 = quantile(p, 0.975),
         .groups = "drop"
       ),
     pred_subj %>%
@@ -1741,8 +1851,8 @@ pp_hier_nolapse_centbeta = function(fit,df,n_bins){
       group_by(ID,x, action) %>%
       summarize(name = "Confidence",
                 mean = mean(conf_mu, na.rm = T),
-                q5 = quantile(conf_mu, 0.05),
-                q95 = quantile(conf_mu, 0.95),
+                q5 = quantile(conf_mu, 0.025),
+                q95 = quantile(conf_mu, 0.975),
                 .groups = "drop")
   )  %>% mutate(variable = name, name = NULL)
   

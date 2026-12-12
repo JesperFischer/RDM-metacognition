@@ -1,0 +1,141 @@
+
+This means we approximate:
+
+$$
+\mathbb{E}[Conf_i \mid a_i] = 
+\mathbb{E}\!\left[\Phi\!\left(\frac{e_i- C}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right) \middle| a_i\right] \approx
+\Phi\!\left(\frac{\mathbb{E}(e_i \mid a_i)- C}{\sqrt{\sigma_m^2 + \sigma_c^2+ Var(e_i\mid a_i)}}\right)
+$$
+
+which when written out becomes.
+
+$$
+\mathbb{E}[Conf_i \mid a_i] =
+\begin{cases}
+\Phi\!\left(\frac{\delta_i + \frac{2\sigma_e^2}{\sqrt{2\sigma_e^2 + \sigma_c^2}} f(Z)- C}{\sqrt{\sigma_m^2 + \sigma_c^2+ 2\sigma_e^2 \cdot  \left[1 - \frac{2\sigma_e^2}{2\sigma_e^2+\sigma_c^2} \cdot (Z\cdot f(Z)+f(Z)^2))\right] }}\right), & \text{if } a_i = 1 \\
+1 - \Phi\!\left(\frac{\delta_i - \frac{2\sigma_e^2}{\sqrt{2\sigma_e^2 + \sigma_c^2}} f(-Z) - C}{\sqrt{\sigma_m^2 + \sigma_c^2+2\sigma_e^2 \cdot  \left[1 + \frac{2\sigma_e^2}{2\sigma_e^2+\sigma_c^2} \cdot (Z\cdot f(-Z)-f(-Z)^2))\right]  }}\right), & \text{if } a_i = -1
+\end{cases} \tag{4}
+$$
+
+### Lapses
+
+In the first-order model, we defined lapses as occurring at a rate of $\lambda$.
+
+$$
+P(L_i=1)=\lambda
+\qquad\text{and}\qquad
+P(L_i=0)=1-\lambda.
+$$
+
+However, now that an action has been observed, we also need to condition on it. Thus, for an observed response of $a_i=1$, confidence can be written as follows (due to the law of total probability).
+
+$$
+\begin{aligned}
+E[Conf_i\mid a_i=1,\delta]
+&=
+P(L_i=0\mid a_i=1,\delta)
+E[c_i\mid a_i=1,\delta,L_i=0]
+\\
+&\quad+
+P(L_i=1\mid a_i=1,\delta)
+E[c_i\mid a_i=1,\delta,L_i=1].
+\end{aligned}
+$$
+
+From the above, it is clear that we assume that the action itself provides information about whether a lapse has occurred, in a similar fashion to how the action provides information about the internal evidence for the confidence computation.
+
+We assume that subjects rate confidence as 0.5 "guessing" (mid way between confident in response "-1" and response "1") on a lapse trial, this becomes
+
+$$
+\begin{aligned}
+E[Conf_i\mid a_i=1,\delta]
+=
+P(L_i=0\mid a_i=1,\delta)
+E[c_i\mid a_i=1,\delta,L_i=0]+
+\frac{P(L_i=1\mid a_i=1,\delta)}{2}
+\end{aligned}
+$$
+
+The probability that no lapse has occurred given that the actor produced $a_i=1$, i.e. $P(L_i=0\mid a_i=1,\delta)$ can be shown to be;
+
+$$
+P(L_i=0\mid a_i=1,\delta) = \frac{\Phi(Z_i) (1-\lambda)} {\lambda/2+(1-\lambda) \Phi(Z_i)}
+$$
+
+While for action = -1
+
+$$
+P(L_i=0\mid a_i=-1,\delta) = \frac{(1-\lambda) [1-\Phi(Z_i)]} {\lambda/2+ (1-\lambda) [1-\Phi(Z_i)]}
+$$
+
+
+```{r, child="Addition/Lapse.Rmd", eval = knitr::is_html_output()}
+```
+
+
+Substituting these posterior probabilities using that
+
+$$
+P(L_i=1\mid a_i=1,\delta) = 1-P(L_i=0\mid a_i=1,\delta)
+$$
+
+$$
+E[Conf_i\mid a_i=1,\delta,\lambda]
+=
+\frac{
+(1-\lambda)\Phi(Z_i)
+}{
+(1-\lambda)\Phi(Z_i)+\lambda/2
+}
+E[c_i\mid a_i=1,\delta,L_i=0]+
+\frac{1 -\frac{
+(1-\lambda)\Phi(Z_i)
+}{
+(1-\lambda)\Phi(Z_i)+\lambda/2
+}}{2}
+$$
+
+Similarly, for an observed response of $a_i=-1$,
+
+which gives
+
+$$
+E[Conf_i\mid a_i=-1,\delta,\lambda]
+=
+\frac{
+(1-\lambda)[1-\Phi(Z_i)]
+}{
+\lambda/2+(1-\lambda)[1-\Phi(Z_i)]
+}
+E[Conf_i\mid a_i=-1,\delta,L_i=0]+
+\frac{1 -\frac{
+(1-\lambda)[1-\Phi(Z_i)]
+}{
+(1-\lambda)[1-\Phi(Z_i)]+\lambda/2
+}}{2}
+$$
+
+### Meta cognitive bias
+
+Another consideration in the metacognitive litterature, besides meta cognitive noise ($\sigma_m$) is meta cognitive bias. It is generally recognized that subjects vary significantly in their confidence rating independently of the stimulus intensity. Some subjects might display a high general confidence whereas others a low general confidence with both subjects having similar influence on their confidence ratings conditional on the stimulus intensity. Several ways of incorporating such a bias in this framework such a bias can seamlessly be incorporated by looking at information the rater has access to, we assumed that the rater has access to a noisy but unbiased estimate of the evidence. 
+
+$$
+r_i \sim \mathcal{N}(e_i,\sigma_m)
+$$
+
+However, if we instead assume that the rater might be biased (more than what is optimal) towards the action of the actor with $\theta_{meta}$ we get:
+
+$$
+r_i \sim \mathcal{N}(e_i + a_i \cdot\theta_{meta},\sigma_m)
+$$
+
+Introducing such a bias only changes the expected confidence based on the difference in stimulus intensity i.e. equation 3.
+
+$$
+\mathbb{E}[Conf_i \mid a_i] =
+\begin{cases}
+\Phi\!\left(\frac{\delta_i + \frac{2\sigma_e^2}{\sqrt{2\sigma_e^2 + \sigma_c^2}} f(Z) - (C-\theta_{meta})}{\sqrt{\sigma_m^2 + \sigma_c^2+ 2\sigma_e^2 \cdot  \left[1 - \frac{2\sigma_e^2}{2\sigma_e^2+\sigma_c^2} \cdot (Z\cdot f(Z)+f(Z)^2))\right] }}\right), & \text{if } a_i = 1 \\
+1 - \Phi\!\left(\frac{\delta_i - \frac{2\sigma_e^2}{\sqrt{2\sigma_e^2 + \sigma_c^2}} f(-Z) - (C+\theta_{meta})}{\sqrt{\sigma_m^2 + \sigma_c^2+2\sigma_e^2 \cdot  \left[1 + \frac{2\sigma_e^2}{2\sigma_e^2+\sigma_c^2} \cdot (Z\cdot f(-Z)-f(-Z)^2))\right]  }}\right), & \text{if } a_i = -1
+\end{cases} \tag{3}
+$$
+

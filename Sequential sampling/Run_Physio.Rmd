@@ -22,8 +22,21 @@ source(here::here("Sequential sampling","Physio","scripts", "blink_re.R"))
 #convert_edf(here::here("Sequential sampling","Physio", "Eyetrack_raw"),
 #            here::here("Sequential sampling","Physio", "Eyetrack_asc"))
 
-# lapply(list.files(here::here("Sequential sampling","Physio", "Eyetrack_asc"),
-# pattern = "\\.asc$", full.names = TRUE), Load_and_plot_eyetrack)
+library(furrr)
+library(here)
+
+files <- list.files(
+  here::here("Sequential sampling", "Physio", "Eyetrack_asc"),
+  pattern = "\\.asc$",
+  full.names = TRUE
+)
+
+plan(multisession, workers = 10)
+
+res <- future_map(
+  files,
+  Load_and_plot_eyetrack
+)
 
 # combine_pngs_to_pdf()
 
@@ -44,11 +57,16 @@ source(here::here("Sequential sampling","Physio","scripts", "blink_re.R"))
 #   dplyr::filter(!((subject == 15 & trial >= 181 & trial <= 217) |(subject == 16 & trial > 109))) %>% 
 #   dplyr::filter(RTdec < 2.5)
 
-dfall = read.csv(here::here("Sequential sampling", "Physio", "pupil_data_all_downsample_100_smooth.csv")) %>%
+dfall = read.csv(here::here("Sequential sampling", "Physio", "pupil_data_all_downsample_100_smooth_SI.csv")) %>%
   dplyr::filter(!((subject == 15 & trial >= 181 & trial <= 217) |(subject == 16 & trial > 109))) %>%
   dplyr::filter(RTdec < 2.5)
+
+dfall = read.csv(here::here("Sequential sampling", "Physio", "pupil_data_all_downsample_100Hz.csv")) %>%
+  dplyr::filter(!((subject == 15 & trial >= 181 & trial <= 217) |(subject == 16 & trial > 109))) %>%
+  dplyr::filter(RTdec < 2.5)
+
 ## procentage of trial that is a blink for the trial to be excluded.
-blink_threshold <- 0.30
+blink_threshold <- 0.20
 # minimum number of trials for a subject to be in the analysis
 n_subjs = 50
 
@@ -85,6 +103,7 @@ dfall %>% select(ID,trial) %>% distinct() %>% group_by(ID) %>%
   
 
 dfall = dfall %>% dplyr::filter(ID %in% ntrials$ID)
+
 ```
 
 # blinks
@@ -98,7 +117,7 @@ blink_prob <- dfall %>%
   group_by(subject, time) %>%
   summarise(
     meanRT = median(RTdec),
-    meanconfRT = median(RTrating),
+    meanconfRT = median(as.numeric(RTrating)),
     meaninterval = median(interval),
     blink_prob = mean(blink_mask, na.rm = TRUE),
     n_trials = n_distinct(trial),
@@ -123,6 +142,61 @@ blink_prob %>% ggplot(aes(x = time, y = blink_prob))+
   theme_minimal(base_size = 14)
 ```
 
+```{r, fig.height=10, fig.width=14}
+blink_prob <- dfall %>%
+  group_by(subject, time,Correct) %>%
+  summarise(
+    meanRT = median(RTdec),
+    meanconfRT = median(as.numeric(RTrating)),
+    meaninterval = median(interval),
+    blink_prob = mean(blink_mask, na.rm = TRUE),
+    n_trials = n_distinct(trial),
+    .groups = "drop"
+  )
+
+label_df <- blink_prob %>%
+  group_by(subject) %>%
+  summarise(
+    meanRT = round(first(meanRT),2),
+    meaninterval = round(first(meaninterval),2),
+    meanconfRT = round(first(meanconfRT),2),
+    .groups = "drop"
+  )
+
+blink_prob %>% filter(Correct == 0) %>% 
+  ggplot(aes(x = time, y = blink_prob))+
+  geom_point()+
+  geom_text(data = label_df, aes(x = 4000, y = 0.75, label = paste0("DecRT = ",meanRT,"\n ConfRT = ", meanconfRT)), col = "red", size = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000), col = "green",linetype = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000+meaninterval*1000+meanconfRT*1000), col = "blue",linetype = 2)+
+  facet_wrap(~subject)+
+  ggtitle("misstakes")+
+  theme_minimal(base_size = 14)
+
+
+blink_prob %>% filter(Correct == 1) %>% 
+  ggplot(aes(x = time, y = blink_prob))+
+  geom_point()+
+  geom_text(data = label_df, aes(x = 4000, y = 0.75, label = paste0("DecRT = ",meanRT,"\n ConfRT = ", meanconfRT)), col = "red", size = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000), col = "green",linetype = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000+meaninterval*1000+meanconfRT*1000), col = "blue",linetype = 2)+
+  facet_wrap(~subject)+  ggtitle("correct")+
+  theme_minimal(base_size = 14)
+
+
+blink_prob %>% 
+  ggplot(aes(x = time, y = blink_prob))+
+  geom_point(aes(col = as.factor(Correct)), alpha = 0.6)+
+  geom_text(data = label_df, aes(x = 4000, y = 0.75, label = paste0("DecRT = ",meanRT,"\n ConfRT = ", meanconfRT)), col = "red", size = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000), col = "green",linetype = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000+meaninterval*1000+meanconfRT*1000), col = "blue",linetype = 2)+
+  facet_wrap(~subject)+  
+  scale_color_manual(values = c("red","green"))
+  theme_minimal(base_size = 14)
+
+```
+
+
 
 # group level blinks
 ```{r}
@@ -134,7 +208,7 @@ blink_prob <- dfall %>%
   group_by(time) %>%
   summarise(
     meanRT = median(RTdec),
-    meanconfRT = median(RTrating),
+    meanconfRT = median(as.numeric(RTrating)),
     meaninterval = median(interval),
     blink_prob = mean(blink_mask, na.rm = TRUE),
     n_trials = n_distinct(trial),
@@ -155,6 +229,45 @@ blink_prob %>% ggplot(aes(x = time, y = blink_prob))+
   geom_vline(data = label_df, aes(xintercept = meanRT*1000), col = "green",linetype = 2)+
   geom_vline(data = label_df, aes(xintercept = meanRT*1000+meaninterval*1000+meanconfRT*1000), col = "blue",linetype = 2)+
   theme_minimal(base_size = 14)
+
+
+
+```
+
+
+# group level blinks
+```{r}
+################################################################
+################## blink probabilities group :##################
+################################################################
+
+blink_prob <- dfall %>%
+  group_by(time,Correct) %>%
+  summarise(
+    meanRT = median(RTdec),
+    meanconfRT = median(as.numeric(RTrating)),
+    meaninterval = median(interval),
+    blink_prob = mean(blink_mask, na.rm = TRUE),
+    n_trials = n_distinct(trial),
+    .groups = "drop"
+  )
+
+label_df <- blink_prob %>%
+  group_by(Correct) %>% 
+  summarise(
+    meanRT = round(first(meanRT),2),
+    meaninterval = round(first(meaninterval),2),
+    meanconfRT = round(first(meanconfRT),2),
+    .groups = "drop"
+  )
+
+blink_prob %>% ggplot(aes(x = time, y = blink_prob))+
+  geom_point(aes(col = as.factor(Correct)))+
+  geom_text(data = label_df, aes(x = 4000, y = 0.75, label = paste0("DecRT = ",meanRT,"\n ConfRT = ", meanconfRT)), col = "red", size = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000, col = as.factor(Correct)),linetype = 2)+
+  geom_vline(data = label_df, aes(xintercept = meanRT*1000+meaninterval*1000+meanconfRT*1000), col = "blue",linetype = 2)+
+  theme_minimal(base_size = 14)+
+  scale_color_manual(values = c("red","green"))
 
 
 
@@ -399,7 +512,7 @@ dfall %>%
 group_conf2 = dfall %>%     
   filter(phase == "conf_wait") %>% 
   group_by(subject, trial) %>% 
-  mutate(time = (1:n()) * 10) %>% 
+  # mutate(time = (1:n()) * 10) %>%
   ungroup() %>% 
   group_by(subject) %>%
   mutate(
@@ -427,7 +540,7 @@ group_conf2 = dfall %>%
 dfall %>%    
   filter(phase == "conf_wait") %>% 
   group_by(subject, trial) %>% 
-  mutate(time = (1:n()) * 10) %>% 
+  # mutate(time = (1:n()) * 10) %>% 
   ungroup() %>% 
   group_by(subject) %>%
   mutate(
@@ -465,12 +578,39 @@ dfall %>%
 # aggregated across the first 3s after the action:
 
 ```{r, fig.height=6, fig.width=8}
+group_conf2 = dfall %>% filter(phase == "conf_wait") %>% group_by(trial,subject) %>% 
+  mutate(time = (1:n()) * 10) %>%
+  ungroup() %>% filter(time < 2500) %>% mutate(ACC=  as.factor(ACC)) %>% 
+  group_by(subject) %>%
+    mutate(
+        cohernece = dense_rank(desc(coherence)),
+        cohernece = factor(
+            cohernece,
+            levels = 1:5,
+            labels = c(
+                "Highest",
+                "Next Highest",
+                "Middle",
+                "Next Lowest",
+                "Lowest"
+            )
+        )
+    )%>%
+    ungroup() %>%
+  group_by(time, ACC, cohernece) %>% 
+  summarize(
+    pupil_ref = mean(interp - mean_stim_pupil, na.rm = TRUE),
+    pupil_se = sd(interp - mean_stim_pupil, na.rm = TRUE)/sqrt(n()),
+    .groups = "drop"
+  )
+
+
 pp2 = group_conf2 %>%
   # mutate(time = time/100) %>% 
-  filter(time < 2700) %>% 
-  filter(cohernece %in% c("Highest","Middle","Next Lowest")) %>% 
-  mutate(cohernece = ifelse(cohernece == "Highest","Easy",ifelse(cohernece == "Next Lowest","Hard","Medium"))) %>% 
-  mutate(cohernece = factor(cohernece, levels = c("Easy","Medium","Hard"))) %>% 
+  filter(time < 2500) %>% 
+  filter(cohernece %in% c("Next Highest","Middle","Next Lowest")) %>%
+  # mutate(cohernece = ifelse(cohernece == "Highest","Easy",ifelse(cohernece == "Next Lowest","Hard","Medium"))) %>%
+  # mutate(cohernece = factor(cohernece, levels = c("Easy","Medium","Hard"))) %>%
   mutate(ACC = ifelse(ACC == 0, "Incorrect","Correct")) %>% 
   mutate(Accuracy = as.factor(ACC)) %>% 
   ggplot(aes(x = time, y = pupil_ref, col = Accuracy, fill = Accuracy)) +
@@ -481,11 +621,123 @@ pp2 = group_conf2 %>%
   scale_fill_manual(values = c("darkgreen","darkred"))+
   labs(x = "Time (ms)",y = "Pupil size (A.U)")+
   scale_x_continuous(labels = c("0","750","1500","2250"), breaks = c(0,750,1500,2250))+
-  theme_minimal(base_size = 14)+
-  theme(legend.position = "bottom",
+  theme_classic(base_size = 24)+
+  theme(legend.position = "top",
         legend.title = element_blank())
 pp2
-ggsave(here::here("pupil.tiff"),pp2,height = 25,width = 43, units = "cm", dpi = 300)
+
+
+# ---------------------------------------------------------
+# Difference: Correct - Incorrect
+# ---------------------------------------------------------
+
+group_diff <- group_conf2 %>%
+  filter(cohernece %in% c("Next Highest", "Middle", "Next Lowest")) %>%
+  mutate(
+    Accuracy = ifelse(ACC == 0, "Incorrect", "Correct")
+  ) %>%
+  select(time, cohernece, Accuracy, pupil_ref, pupil_se) %>%
+  pivot_wider(
+    names_from = Accuracy,
+    values_from = c(pupil_ref, pupil_se)
+  ) %>%
+  mutate(
+    difference = pupil_ref_Correct - pupil_ref_Incorrect,
+    difference_se = sqrt(pupil_se_Correct^2 + pupil_se_Incorrect^2)
+  )
+
+
+# ---------------------------------------------------------
+# Top plot: Correct vs Incorrect
+# ---------------------------------------------------------
+
+pp_top <- group_conf2 %>%
+  filter(time < 2500) %>%
+  filter(cohernece %in% c("Next Highest", "Middle", "Next Lowest")) %>%
+  mutate(
+    Accuracy = ifelse(ACC == 0, "Incorrect", "Correct")
+  ) %>%
+  ggplot(aes(x = time, y = pupil_ref, col = Accuracy, fill = Accuracy)) +
+  geom_line() +
+  geom_ribbon(
+    aes(
+      ymin = pupil_ref - 2 * pupil_se,
+      ymax = pupil_ref + 2 * pupil_se
+    ),
+    col = "grey",
+    alpha = 0.2
+  ) +
+  facet_wrap(~cohernece) +
+  scale_color_manual(
+    values = c(
+      "Correct" = "darkgreen",
+      "Incorrect" = "darkred"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Correct" = "darkgreen",
+      "Incorrect" = "darkred"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Pupil size (A.U.)"
+  ) +
+  scale_x_continuous(
+    labels = c("0", "750", "1500", "2250"),
+    breaks = c(0, 750, 1500, 2250)
+  ) +
+  theme_classic(base_size = 36) +
+  theme(
+    legend.position = "none",
+    legend.title = element_blank()
+  )
+
+
+# ---------------------------------------------------------
+# Bottom plot: Correct - Incorrect
+# ---------------------------------------------------------
+
+pp_bottom <- group_diff %>%
+  ggplot(aes(x = time, y = difference)) +
+  geom_ribbon(
+    aes(
+      ymin = difference - 2 * difference_se,
+      ymax = difference + 2 * difference_se
+    ),
+    alpha = 0.2
+  ) +
+  geom_line() +
+  geom_hline(
+    yintercept = 0,
+    linetype = 2
+  ) +
+  facet_wrap(~cohernece) +
+  labs(
+    x = "Time (ms)",
+    y = "Diff."
+  ) +
+  scale_x_continuous(
+    labels = c("0", "750", "1500", "2250"),
+    breaks = c(0, 750, 1500, 2250)
+  ) +
+  theme_classic(base_size = 36) +
+  theme(
+    strip.text = element_blank()
+  )
+
+
+# ---------------------------------------------------------
+# Combine
+# ---------------------------------------------------------
+
+pp <- pp_top / pp_bottom +
+  plot_layout(heights = c(2, 1))
+
+pp
+
+ggsave(here::here("pupil.tiff"),pp,height = 8,width = 16, dpi = 300)
 ```
 
 ```{r}

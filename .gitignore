@@ -38,3 +38,6 @@ noRDM.md
 fits
 # Publication model fits
 publication/analysis/fits/
+
+# large local test file
+/test.rds

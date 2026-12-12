@@ -55,7 +55,7 @@ dd = df %>%
     ID == "RDM_reportz_sub010.csv" ~ 0.4,
     TRUE ~ Inf
   )) %>% 
-  group_by(subject) %>% 
+  group_by(ID,subject) %>% 
   mutate(
     trial_n = 1:n(), n_trials = n()
   ) %>% 
@@ -74,12 +74,14 @@ dd = df %>%
 exclusions_correct = dd %>% group_by(ID) %>% summarize(n = sum(Correct)/n()) %>% filter(n < 0.60)
 
 exclusions_ntrials = dd %>% 
-  select(interTrial.interval, interval,coherence,X,Correct,Y,RT,Confidence,ID) %>% 
+    mutate(conf_wait = interval - RT - 0.05) %>% 
+  select(interTrial.interval, interval,coherence,X,Correct,Y,RT,Confidence,ID,conf_wait) %>% 
     mutate(
     no_response = is.na(Correct) |
                   is.na(Confidence) |
                   is.na(RT) |
-                  RT < 0.150) %>% 
+                  RT < 0.150 |
+      conf_wait < 0) %>% 
   group_by(ID) %>%
   summarize(noresp_rate = mean(no_response)) %>%
   filter(noresp_rate > 0.3)
@@ -221,24 +223,7 @@ pps_mobin[[1]]
 pps_mobin[[3]]
 
 pps = pps_mobin
-
 ggsave(here::here("Sequential sampling" , "figures","group_level_pred.png"),pps_bin10[[3]], dpi = 300, width = 8, height = 6)
-```
-
-# posterior predictives for centered beta
-
-```{r, fig.width=8,fig.height=6, error=F,message=F,warning=F}
-# pps_bin10 = pp_hier_nolapse_centbeta(fit, dd, n_bins = 10)
-# pps_mobin = pp_hier_nolapse_centbeta(fit, dd, n_bins = NULL)
-
-# pps_bin10[[1]]
-# pps_bin10[[3]]
-# pps_mobin[[1]]
-# pps_mobin[[3]]
-# 
-# pps = pps_mobin
-
-# ggsave(here::here("Sequential sampling" , "figures","group_level_pred.png"),pps_bin10[[3]], dpi = 300, width = 8, height = 6)
 ```
 
 
@@ -399,8 +384,8 @@ summary_df$type = factor(
 pp2 = summary_df %>% filter(variable == "sigmam_beta") %>% 
     rename(Prior = type) %>% 
   ggplot(aes(x = as.numeric(subs), y = mean, ymin = q5, ymax = q95))+
-  geom_pointrange(aes(fill = Prior),col = "black",shape = 21, position = position_dodge(width = 0.1))+
-  theme_classic(base_size = 14)+
+  geom_pointrange(aes(fill = Prior),col = "black",shape = 21, position = position_dodge(width = 0.2), size = 1.2)+
+  theme_classic(base_size = 24)+
   scale_y_continuous(breaks = c(-2.0, -1.5, -1.0, -0.5, -0.15, 0.15,  0.5,  1.0,  1.5,  2.0),
                      labels = c(-2.0, -1.5, -1.0, -0.5, -0.15, 0.15,  0.5,  1.0,  1.5,  2.0))+
   coord_cartesian(ylim = c(-1.5,1.5))+
@@ -410,7 +395,7 @@ pp2 = summary_df %>% filter(variable == "sigmam_beta") %>%
         axis.text.x = element_blank(),
         axis.ticks.x = element_blank(),
         axis.line.x = element_blank(),
-        axis.line.y = element_line(linewidth = 1.1),
+        axis.line.y = element_line(linewidth = 1.3),
         legend.position = "none")+
   ylab("Mean 90%HDI")
 
@@ -432,8 +417,8 @@ estimates = rbind(df %>% filter(variable %in% c("sigmam_beta","metabias_beta")) 
         select(variable,subs,type2,q5,q95,mean)) %>% 
   rename(Prior = type2) %>% 
   ggplot(aes(x = as.numeric(subs), y = mean, ymin = q5, ymax = q95))+
-  geom_pointrange(aes(fill = Prior),position = position_dodge(width = 3), shape = 21, col = "black")+
-  theme_classic(base_size = 14)+
+  geom_pointrange(aes(fill = Prior),position = position_dodge(width = 3), shape = 21, col = "black", size = 1.2)+
+  theme_classic(base_size = 24)+
   
   scale_x_continuous(limits = c(-2,52), breaks = c(0, 15,20,25,30,35,40,45,50), labels = c(0, 15,20,25,30,35,40,45,50))+
   scale_y_continuous(breaks = seq(-0.1,0.1,by = 0.05))+
@@ -448,18 +433,18 @@ estimates = rbind(df %>% filter(variable %in% c("sigmam_beta","metabias_beta")) 
   geom_segment(aes(x = 12-linewidth, xend = 12, y = 0.1, yend = 0.1), col = "black",linewidth = 0.8)+
   geom_segment(aes(x = 12-linewidth, xend = 12, y = 0.15, yend = 0.15), col = "black",linewidth = 0.8)+
   
-  geom_label(aes(x = 12-linewidth-text, y = -0.15, label = "-0.15"), col = "black",  linewidth = 0, size = 4.1)+
-  geom_label(aes(x = 12-linewidth-text, y = -0.1, label = "-0.10"), col = "black",  linewidth = 0, size = 4.1)+
-  geom_label(aes(x = 12-linewidth-text, y = -0.05, label = "-0.05"), col = "black",  linewidth = 0, size = 4.1)+
-  geom_label(aes(x = 12-linewidth-text, y =  0.05, label = "0.05"), col = "black",  linewidth = 0, size = 4.1)+
-  geom_label(aes(x = 12-linewidth-text, y = 0.1, label = "0.10"), col = "black",  linewidth = 0, size = 4.1)+
-  geom_label(aes(x = 12-linewidth-text, y = 0.15, label = "0.15"), col = "black",  linewidth = 0, size = 4.1)+
+  geom_label(aes(x = 12-linewidth-text, y = -0.15, label = "-0.15"), col = "black",  linewidth = 0, size = 7)+
+  geom_label(aes(x = 12-linewidth-text, y = -0.1, label = "-0.10"), col = "black",  linewidth = 0, size = 7)+
+  geom_label(aes(x = 12-linewidth-text, y = -0.05, label = "-0.05"), col = "black",  linewidth = 0, size = 7)+
+  geom_label(aes(x = 12-linewidth-text, y =  0.05, label = "0.05"), col = "black",  linewidth = 0, size = 7)+
+  geom_label(aes(x = 12-linewidth-text, y = 0.1, label = "0.10"), col = "black",  linewidth = 0, size = 7)+
+  geom_label(aes(x = 12-linewidth-text, y = 0.15, label = "0.15"), col = "black",  linewidth = 0, size = 7)+
   # facet_wrap(~variable)+
     theme(axis.title.y = element_blank(),
         axis.text.y = element_blank(),
         axis.ticks.y = element_blank(),
         axis.line.y = element_blank(),
-        legend.position = "top")+
+        legend.position = "none")+
   labs(x = "N Subjects")+
   labs(x = "")
   
@@ -468,7 +453,7 @@ estimates = rbind(df %>% filter(variable %in% c("sigmam_beta","metabias_beta")) 
 p2 = (estimates + inset_element(pp2, left = 0, bottom = 0.01, right = 0.2, top = 1))
 
 p2
-ggsave(here::here("Sequential sampling" , "figures","estimates_v2.png"),combined_estimates, dpi = 300, width = 14, height = 10)
+ggsave(here::here("Sequential sampling" , "figures","estimates_v2.png"),p2, dpi = 300, width = 14, height = 6)
 ```
 
 
@@ -483,8 +468,8 @@ pq = rbind(df %>% filter(variable %in% c("sigmam_beta","metabias_beta")) %>%
   ggplot(aes(x = as.numeric(subs), y = log(BF)))+
   geom_line(aes(col = Prior,
               linetype = ifelse(Prior == "reference", "dashed","solid")))+
-  geom_pointrange(aes(fill = Prior, ymin = log(BF), ymax = log(BF)),shape = 21, col = "black")+
-  theme_classic(base_size = 14)+
+  geom_pointrange(aes(fill = Prior, ymin = log(BF), ymax = log(BF)),shape = 21, col = "black", size = 1.3)+
+  theme_classic(base_size = 24)+
    labs(y = "Log(Bayes Factor)", x = "N subjects")+
   geom_hline(yintercept = c(log(1/30),log(30)), linetype = 2)+
   scale_y_continuous(breaks = c(round(log(1/30),2),0,round(log(30),2)))+
@@ -500,6 +485,83 @@ fullplot
 ggsave(here::here("Sequential sampling" , "figures","Bayesfactors_v2_both.tiff"),fullplot, dpi = 300, width = 37.56, height = 21.04, units = "cm")
 
 ggsave(here::here("Sequential sampling" , "figures","Bayesfactors_v2_p1.tiff"),p2, dpi = 300, width = 37.56, height = 21.04/3, units = "cm")
-ggsave(here::here("Sequential sampling" , "figures","Bayesfactors_v2_p2.tiff"),pq, dpi = 300, width = 37.56, height = 21.04/2, units = "cm")
+ggsave(here::here("Sequential sampling" , "figures","Bayesfactors_v2_p2.tiff"),pq, dpi = 300, width = 15, height = 6)
 
 ```
+
+
+## test history bias:
+
+```{r}
+
+modd = cmdstanr::cmdstan_model(here::here("Sequential sampling","Stanmodels","test","hist_bias.stan"))
+
+samples = 1000
+
+dd$hist1 <- dplyr::lag(dd$Y, 1)
+dd$hist2 <- dplyr::lag(dd$Y, 2)
+dd$hist3 <- dplyr::lag(dd$Y, 3)
+dd$hist4 <- dplyr::lag(dd$Y, 4)
+
+dd$hist1[is.na(dd$hist1)] <- 0
+dd$hist2[is.na(dd$hist2)] <- 0
+dd$hist3[is.na(dd$hist3)] <- 0
+dd$hist4[is.na(dd$hist4)] <- 0
+
+datastan = list(N = nrow(dd),
+                S = length(unique(dd$ID)),                  
+                S_id = as.numeric(as.factor(dd$ID)),
+                hist1 = dd$hist1,
+                hist2 = dd$hist2,
+                hist3 = dd$hist3,
+                hist4 = dd$hist4,
+                a = dd$Y,
+                D = dd$D,
+                X = dd$X * dd$D,
+                XD = dd$X)
+
+
+fit <-modd$sample(
+  data = datastan,
+  refresh = 10,
+  iter_sampling = samples,
+  iter_warmup = samples,
+  adapt_delta = 0.95,
+  max_treedepth = 12,
+  parallel_chains = 4)
+
+
+library(dplyr)
+
+dd_trans <- dd %>%
+  mutate(D1 = ifelse(D == -1,0,1)) %>% 
+  mutate(
+    D_lag = lag(D1)
+  ) %>%
+  filter(!is.na(D_lag))
+
+dd_trans %>%
+  group_by(D_lag) %>%
+  summarise(
+    prob_1 = mean(D1 == 1),
+    n = n()
+  )
+
+dd_trans <- dd %>%
+    mutate(D1 = ifelse(D == -1,0,1)) %>% 
+  mutate(
+    D_lag1 = lag(D1, 1),
+    D_lag2 = lag(D1, 2)
+  ) %>%
+  filter(!is.na(D_lag2))
+
+
+dd_trans %>%
+  group_by(D_lag1,D_lag2) %>%
+  summarise(
+    prob_1 = mean(D1 == 1),
+    n = n()
+  )
+
+```
+

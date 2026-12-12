@@ -1,0 +1,1051 @@
+---
+title: "RT-conditional psychometric functions under different DDM assumptions"
+author: ""
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo    = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width  = 13,
+  fig.height = 6
+)
+
+library(tidyverse)
+source("R/simulate_ddm.R")
+source("R/plot_ddm.R")
+
+# Shared parameters across all simulations
+DELTA    <- 3.0
+A        <- 1.0
+SIGMA    <- 1.0
+T0       <- 0.3
+N        <- 6000      # trials per (coherence × direction) cell
+COH      <- c(0.05, 0.1, 0.2, 0.4, 0.6)
+```
+
+---
+
+## Background
+
+When we look at a psychometric function — P(action) as a function
+of XD and splitting trials by their reaction time (RT) into quantiles
+can tell us something about the underlying decision dynamics and how it relates to the DDM. 
+Different mechanisms within the Drift Diffusion Model (DDM) make different predictions about this relationship.
+
+### The interrogation model:
+evidence (X) accumulates for exactly $t_D$ seconds, giving a decision variable. (i.e. stimulus is on for $t_D$)
+
+$$
+X(t_D) \sim \mathcal{N}\!\left(\delta \cdot x \cdot D \cdot t_D,\; \sigma^2 t_D\right)
+$$
+
+so the probability of a correct / rightward response is
+
+$$
+P(\text{resp}=1 \mid t_D,\, x,\, D) = \Phi\!\left(\frac{\delta \cdot x \cdot D \cdot \sqrt{t_D}}{\sigma}\right)
+$$
+
+This psychometric function has its slope increase in steepness with $\sqrt{t_D}$, so slower responses should be
+more accurate. This prediction is shown as the dashed lines in all plots below.
+
+
+### threshold (absorbing boundary) DDM: (i.e. free response tasks).
+
+Now the response time is not set externally, it is the time before the evidence stream reaches a boundary.
+In this constellation the slope of the psychometric function conditional on the RT quartile is much more nuanced and below we simulate to show how these change based on different underlying underlying parameters.
+
+---
+
+## The setup:
+
+First off for all simulations we assume the following:
+* A drift rate that is $v = \delta * x * D)$
+* A mean boundary separation of 1 $\alpha  = 1)$
+* The within trial diffusion noise $\sigma  = 1)$
+* Non-decision time $\tau  = 0.3)$
+* coherence levels of $x  \in c(0.05,0.1,0.2,0.4, 0.6)$
+* discrete time steps of $dt = 0.005s$
+* hard stopping deadline = 10s.
+
+---
+
+## Scenario 1 — drift ~ x*D, fixed boundary (baseline 4 parameter DDM)
+
+
+Both the drift and the boundary are constant across trials. The only source of
+RT variability is the within-trial Brownian noise $\sigma \, dW_t$.
+
+Because all trials at a given coherence have the same drift rate, we get that fast and
+slow trials differ only in which noise trajectories happened to cross the boundary
+early or late. This means that the RT quartile curves are essentially equal, and close to the
+interrogation reference only near the boundary-crossing time.
+
+```{r sim1, cache=TRUE}
+sim_baseline <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0,
+  variant = "Fixed drift + Fixed boundary  (baseline)"
+)
+```
+
+```{r plot1}
+q_levels <- c("Q1 (fastest)", "Q2", "Q3", "Q4 (slowest)")
+pal      <- c(
+  "Q1 (fastest)" = "#1E88E5",
+  "Q2"           = "#43A047",
+  "Q3"           = "#FB8C00",
+  "Q4 (slowest)" = "#E53935"
+)
+
+# Assign RT quartiles once — reused by slope1 below
+sim_baseline_q <- sim_baseline |>
+  mutate(
+    rt_group = case_when(
+      rt <= quantile(rt, 0.25) ~ "Q1 (fastest)",
+      rt <= quantile(rt, 0.50) ~ "Q2",
+      rt <= quantile(rt, 0.75) ~ "Q3",
+      TRUE                     ~ "Q4 (slowest)"
+    ),
+    rt_group = factor(rt_group, levels = q_levels)
+  )
+
+plot_rt_conditional_psychometric(
+  sim_baseline,
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = " "
+)
+```
+
+Here we see that for the free response experiment that the curves all overlap. 
+In the interrogation task (dashes lines) the psychometric functions are steeper for Q4 than Q1 response times.
+This means that the faster the response the worse it is for being correct whereas slow responses are more likely to be correct.
+
+More time = better first order decisions (but only in the interrogation task)
+
+
+### Psychometric slope per RT quartile
+
+We fit the psychometric function
+
+$$
+P(\text{resp}=1 \mid x) = \Phi\!\left(\frac{x\cdot D}{\beta}\right)
+$$
+As this is the best we can do as both drift and sigma are unidentifiable using just choices remember:
+
+$$
+P(\text{resp}=1 \mid t_D,\, x,\, D) = \Phi\!\left(\frac{\delta \cdot x \cdot D \cdot \sqrt{t_D}}{\sigma}\right)
+$$
+
+The recovered $\beta$ indicates a smaller value means a steeper psychometric curve.
+
+```{r slope1, fig.width=14, fig.height=6, message=FALSE, results="hide"}
+library(cmdstanr)
+
+# Compile Stan model once
+psych_stan <- cmdstan_model("stan/psychometric.stan")
+
+fit_quartile <- function(df) {
+  psych_stan$sample(
+    data            = list(N = nrow(df),
+                           x = df$signed_coh,
+                           y = as.integer(df$resp_bin)),
+    parallel_chains = 4,
+    refresh         = 0
+  )
+}
+
+# Fit threshold DDM data + interrogation-model data per quartile
+# Uses sim_baseline_q created in plot1 above
+slope_fits <- sim_baseline_q |>
+  group_by(rt_group) |>
+  group_map(function(df, grp) {
+    t_D <- pmax(mean(df$rt) - T0, 1e-3)
+
+    # --- threshold DDM fit (same rows as the plot above) ---
+    fit_thresh <- fit_quartile(df)
+
+    # --- interrogation-model data: draw binary responses from Phi(delta*x*sqrt(t_D)/sigma) ---
+    p_interrog <- pnorm(DELTA * df$signed_coh * sqrt(t_D) / SIGMA)
+    y_interrog <- rbinom(nrow(df), 1, p_interrog)
+    fit_interrog <- fit_quartile(
+      data.frame(signed_coh = df$signed_coh, resp_bin = y_interrog)
+    )
+
+    tibble(
+      rt_group        = grp$rt_group,
+      beta_ddm_mean   = fit_thresh$summary("beta")$mean,
+      beta_ddm_q5     = fit_thresh$summary("beta")$q5,
+      beta_ddm_q95    = fit_thresh$summary("beta")$q95,
+      beta_int_mean   = fit_interrog$summary("beta")$mean,
+      beta_int_q5     = fit_interrog$summary("beta")$q5,
+      beta_int_q95    = fit_interrog$summary("beta")$q95,
+      mean_rt         = mean(df$rt)
+    )
+  }) |>
+  bind_rows() |>
+  mutate(
+    rt_group = factor(rt_group, levels = q_levels),
+    q_num    = as.integer(rt_group)
+  )
+
+slope_fits <- slope_fits %>%
+  pivot_longer(
+    cols = c(
+      beta_ddm_mean, beta_ddm_q5, beta_ddm_q95,
+      beta_int_mean, beta_int_q5, beta_int_q95
+    ),
+    names_to = c("model", ".value"),
+    names_pattern = "beta_(.*)_(mean|q5|q95)"
+  )
+
+slope_fits %>% mutate(model = ifelse(model == "int","interrogation","free response")) %>% 
+  ggplot(aes(x = q_num,y = mean, ymin = q5, ymax = q95)) +
+  # interrogation model (dashed + open points)
+  geom_line(aes(color = rt_group), linewidth = 1) +
+  geom_pointrange(aes(fill = rt_group),
+                  shape = 21, color = "gray45",
+                  size = 0.5, linewidth = 1) +
+  # threshold DDM (solid + filled points)
+  scale_fill_manual(values = pal, guide = "none") +
+  scale_x_continuous(breaks = 1:4, labels = q_levels) +
+  labs(
+    x        = "RT quartile",
+    y        = expression(beta~"(smaller = steeper)"),
+  ) +
+  theme_minimal(base_size = 16) +
+  facet_wrap(~model)+
+  theme(panel.grid.minor = element_blank(),
+        legend.position = "top")
+```
+
+---
+
+## Scenario 2 — trial by trial varying drift rate & fixed boundary
+
+The drift on each trial is now drawn from
+
+$$
+v_i \sim \mathcal{N}\!\left(\delta \cdot x \cdot D,\; \eta^2\right)
+$$
+
+
+```{r sim2, cache=TRUE}
+COH      <- c(0.05, 0.1, 0.2, 0.4, 0.6,0.8)
+
+sim_drift_var <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 1, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+)
+```
+
+```{r plot2}
+plot_rt_conditional_psychometric(
+  sim_drift_var,
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = "Scenario 2: inter-trial drift variability (\u03b7 > 0)"
+)
+```
+
+For free response time (left) we see that the fastest Q1 curve is steepest and Q4 is flattest. 
+This is the opposite of the interrogation task (right), here fast responses Q1 are the shallowest and Q4 responses the steepest.
+
+---
+
+## Scenario 3 — Fixed drift, variable boundary
+
+Now we look at what happens when the drift rate is always:
+$$
+v = \delta \cdot x \cdot D
+$$
+i.e. (no $\eta$). 
+
+The absorbing boundary on each trial is drawn from
+
+$$
+a_i \sim \text{TruncNorm}\!\left(a,\; \sigma_a,\; \text{lower} = a_{\min}\right)
+$$
+
+Trials where $a_i$ is small the agent commits quickly to a decision (much more likely to be incorrect).
+Trials where $a_i$ is large require more evidence before committing -> slow AND accurate.
+
+```{r sim3, cache=TRUE}
+sim_bound_var <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0.5,
+  variant = "Fixed drift  +  Variable boundary  (\u03c3_a = 0.5)"
+)
+```
+
+```{r plot3}
+plot_rt_conditional_psychometric(
+  sim_bound_var,
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = "Scenario 3: inter-trial boundary variability (\u03c3_a > 0)"
+)
+```
+
+Here we see the same pattern for both types of tasks i.e. a flattening of the psychometric curve with increases in response times.
+
+this thus has the same effect as increasing the variability of the drift rate in the interogation task but the oppisite effect in the free response task.
+---
+
+## Scenario 4 — Both drift and boundary vary
+
+Both sources of variability. These are the competing influences (on the free response task):
+
+- Drift variability pushes Q1 steepest (fast = strong drift)
+- Boundary variability pushes Q4 steepest (slow = high threshold)
+
+The observed ordering depends on the relative magnitudes of $\eta$ and $\sigma_a$.
+
+```{r sim4, cache=TRUE}
+
+sim_both <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 1.5, sigma_a = 0.5,
+  variant = "Variable drift  (\u03b7 = 1.5)  +  Variable boundary  (\u03c3_a = 0.5)"
+)
+```
+
+```{r plot4}
+plot_rt_conditional_psychometric(
+  sim_both,
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = "Scenario 4: both drift and boundary variability"
+)
+```
+
+Interestingly we see that bith the fastest and slowest have the shallowest slope in the free response.
+---
+
+## Scenario 5 — Collapsing boundary (fixed drift, no inter-trial variability)
+
+Instead of a boundary that varies *across* trials, here the boundary **decays exponentially within each trial** as a function of elapsed time:
+
+$$
+a(t) = a_{\min} + (a_0 - a_{\min})\, e^{-k \cdot t}
+$$
+
+where $k$ is the collapse rate (higher = faster collapse) and $a_{\min}$ is the asymptotic floor. The boundary starts at $a_0$ and decays smoothly toward $a_{\min}$, never going below it. The drift and initial boundary are fixed — the only source of RT variability is within-trial Brownian noise, exactly as in Scenario 1.
+
+**Why does this produce different RT-quartile ordering than Scenario 1?**
+
+In the baseline DDM (Scenario 1) fast and slow trials are symmetric — both result from noise fluctuations that happened to push the accumulator toward one boundary or another. With a collapsing boundary the picture changes:
+
+- **Fast trials** crossed the boundary early, when it was still high (close to $a_0$) — the accumulator had to travel a large distance, meaning it had accumulated a lot of evidence. These trials are **accurate**.
+- **Slow trials** "waited" until the boundary had collapsed to a lower value — the accumulator crossed with less accumulated evidence. These trials are **less accurate**.
+
+This produces **Q1 steepest**, the same direction as drift variability (Scenario 2), but via an entirely different mechanism: no trial-by-trial variability at all.
+
+We simulate two levels of collapse rate alongside a no-collapse baseline to make the effect visible.
+
+```{r sim5, cache=TRUE}
+sim_collapse_0  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 0,
+  variant = "No collapse  (k = 0)"
+)
+
+sim_collapse_s  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 1,
+  variant = "Slow collapse  (k = 1)"
+)
+
+sim_collapse_f  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = A, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 2,
+  variant = "Fast collapse  (k = 2)"
+)
+```
+
+```{r plot5, fig.height=10,fig.width=10}
+plot_rt_conditional_psychometric(
+  bind_rows(sim_collapse_0, sim_collapse_s, sim_collapse_f),
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = "Scenario 5: collapsing boundary (fixed drift, no inter-trial variability)"
+)
+```
+
+
+### Now lets try and increase the boundary starting point to be 5 times higher:
+
+```{r sim6, cache=TRUE}
+sim_collapse_0  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 5, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 0,
+  variant = "No collapse  (k = 0)"
+)
+
+sim_collapse_s  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 5, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 1,
+  variant = "Slow collapse  (k = 1)"
+)
+
+sim_collapse_f  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 5, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 2,
+  variant = "Fast collapse  (k = 2)"
+)
+```
+
+```{r plot6, fig.height=10,fig.width=10}
+plot_rt_conditional_psychometric(
+  bind_rows(sim_collapse_0, sim_collapse_s, sim_collapse_f),
+  delta = DELTA, sigma = SIGMA, t0 = T0,
+  title = "Scenario 5: collapsing boundary (fixed drift, no inter-trial variability)"
+)
+```
+
+
+
+
+### Boundary trajectory
+
+To make the mechanism tangible, here is the boundary $a(t)$ as a function of time for the three collapse rates:
+
+```{r collapse_boundary, fig.width=12, fig.height=6}
+t_seq <- seq(0, 3, by = 0.01)
+bound_df <- map_dfr(
+  list(
+    list(k = 0,   label = "No collapse  (k = 0)"),
+    list(k = 1,   label = "Slow collapse  (k = 1)"),
+    list(k = 2,   label = "Fast collapse  (k = 2)")
+  ),
+  function(par) {
+    a_t <- 0.05 + (5 - 0.05) * exp(-par$k * t_seq)
+    bind_rows(
+      tibble(t = t_seq, a_t =  a_t, side = "upper", label = par$label),
+      tibble(t = t_seq, a_t = -a_t, side = "lower", label = par$label)
+    )
+  }
+) |>
+  mutate(label = factor(label, levels = c(
+    "No collapse  (k = 0)",
+    "Slow collapse  (k = 1)",
+    "Fast collapse  (k = 2)"
+  )))
+
+ggplot(bound_df, aes(x = t, y = a_t, colour = label, group = interaction(label, side))) +
+  geom_line(linewidth = 1.2) +
+  geom_hline(yintercept = 0, linetype = "dotted", colour = "gray60", linewidth = 0.4) +
+  scale_colour_manual(values = c("gray50", "#FB8C00", "#E53935"), name = NULL) +
+  scale_fill_manual(  values = c("gray50", "#FB8C00", "#E53935"), guide = "none") +
+  scale_y_continuous(
+    breaks = c(-5, -2.5, 0, 2.5, 5),
+    labels = c(expression(-a[0]), expression(-a[0]/2), "0",
+               expression(a[0]/2), expression(a[0]))
+  ) +
+  labs(
+    x     = "Time since stimulus onset (s)",
+    y     = expression(italic(a)(t)),
+    title = "Within-trial exponential boundary collapse"
+  ) +
+  theme_minimal(base_size = 16) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
+```
+
+---
+
+## Summary
+
+The five scenarios show that RT-conditional psychometric functions carry a diagnostic
+signature of the underlying generative mechanism:
+
+| Scenario | Drift variability $\eta$ | Boundary variability $\sigma_a$ | Collapsing boundary $k$ | Free-response RT effect | Interrogation RT effect |
+|---|---|---|---|---|---|
+| 1 — Baseline | 0 | 0 | 0 | slope is **Similar** with response times | slope **Increases** with response times |
+| 2 — Variable drift | $> 0$ | 0 | 0 | slope **Decreases** with response times | slope **Increases** with response times |
+| 3 — Variable boundary | 0 | $> 0$ | 0 | slope **Increases** with response times | slope **Increases** with response times |
+| 4 — Both vary | $> 0$ | $> 0$ | 0 | Inbetween (highest and lowest = lowest slopes) | slope **Increases** with response times |
+| 5 — Collapsing boundary | 0 | 0 | $> 0$ | slope **Decreases** with response times | slope **Increases** with response times |
+
+
+
+
+```{r, fig.height=7,fig.width=12}
+COH      <- c(0.05, 0.1, 0.2, 0.4, 0.6,0.8)
+
+sim_drift_var <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 1, sigma = SIGMA, t0 = 0.3,
+  eta = 1, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+)
+
+sim_drift_var %>% 
+  mutate(signed_coh = abs(signed_coh), correct = as.factor(correct)) %>% 
+  mutate(rt = ifelse(correct == 1, rt,-rt)) %>%
+  ggplot(aes(x = rt, fill = correct))+geom_histogram(alpha = 0.5,position = "identity")+
+  facet_wrap(~signed_coh, scales = "free")+
+  scale_x_continuous(limits = c(-4,4))+
+  theme_minimal(base_size = 16)
+```
+
+
+
+```{r, fig.height=7,fig.width=12}
+
+sim_collapse_f  <- simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 3, sigma = SIGMA, t0 = T0,
+  eta = 0, sigma_a = 0, collapse_rate = 1,
+  variant = "Fast collapse  (k = 2)"
+)
+
+sim_collapse_f %>% mutate(signed_coh = abs(signed_coh), correct = as.factor(correct)) %>%
+  mutate(rt = ifelse(correct == 1, rt,-rt)) %>% 
+  ggplot(aes(x = rt, fill = correct))+
+  geom_histogram(alpha = 0.5,position = "identity")+
+  facet_wrap(~signed_coh, scales = "free")+
+  theme_minimal(base_size = 16)
+```
+
+
+but how does our data look in this respect?
+
+```{r, fig.height=7,fig.width=12, include=FALSE}
+source(here::here("Sequential sampling", "utility.R"))
+
+df = load_data()
+
+dd = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main", scale == "conf") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) 
+
+
+exclusions_correct = dd %>% group_by(ID) %>% summarize(n = sum(Correct)/n()) %>% filter(n < 0.60)
+
+exclusions_ntrials = dd %>% 
+  select(interTrial.interval, interval,coherence,X,Correct,Y,RT,Confidence,ID) %>% 
+    mutate(
+    no_response = is.na(Correct) |
+                  is.na(Confidence) |
+                  is.na(RT) |
+                  RT < 0.150) %>% 
+  group_by(ID) %>%
+  summarize(noresp_rate = mean(no_response)) %>%
+  filter(noresp_rate > 0.3)
+
+n_excluded_correctness = length(unique(exclusions_correct$ID))
+n_excluded_trials = length(unique(exclusions_ntrials$ID))
+
+n_excluded = length(unique(c(exclusions_correct$ID, exclusions_ntrials$ID)))
+
+dd = dd %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% drop_na()
+```
+
+
+```{r, fig.height=7,fig.width=12}
+dd%>%  filter(RT < 2.5) %>% 
+  group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  )%>%
+  ungroup() %>%
+  mutate(signed_coh = coherence_rank, correct = as.factor(Correct)) %>%
+  mutate(rt = ifelse(correct == 1, RT,-RT)) %>% 
+  ggplot(aes(x = rt, fill = correct))+
+  geom_histogram(alpha = 0.5,position = "identity")+
+  facet_wrap(~signed_coh, scales = "free", labeller = label_both)+
+  theme_minimal(base_size = 16)
+
+```
+
+---
+
+### Overlaid KDE: simulations vs real data
+
+```{r kde_overlay, fig.width=14, fig.height=8}
+library(ggmagnify)
+coh_labs <- c("Lowest", "Next Lowest", "Middle", "Next Highest", "Highest")
+
+sim1_long <- sim_drift_var |>
+  transmute(
+    source    = "Sim: Variable drift",
+    coh_group = ntile(abs(signed_coh), 5),
+    rt_signed = ifelse(correct == 1, rt, -rt)
+  )
+
+sim2_long <- sim_collapse_f |>
+  transmute(
+    source    = "Sim: Collapsing boundary",
+    coh_group = ntile(abs(signed_coh), 5),
+    rt_signed = ifelse(correct == 1, rt, -rt)
+  )
+
+real_long <- dd |>
+  filter(RT < 2.5) %>% 
+  group_by(ID) %>%
+  mutate(
+    coherence = dense_rank(coherence)) %>% 
+  ungroup() %>% 
+  mutate(
+    source    = "Real data",
+    coh_group = coherence,
+    rt_signed = ifelse(Correct == 1, RT, -RT),
+    .keep = "none"
+  )
+
+combined <- bind_rows(sim1_long, sim2_long, real_long) |>
+  mutate(coh_label = factor(coh_labs[coh_group], levels = coh_labs))
+
+p = ggplot(combined, aes(x = rt_signed, colour = source, fill = source)) +
+  geom_density(alpha = 0.2, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dotted", colour = "gray40", linewidth = 0.4) +
+  facet_wrap(~coh_label, scales = "free_y", ncol = 3) +
+  scale_colour_manual(
+    values = c(
+      "Real data"                = "#1565C0",
+      "Sim: Variable drift"      = "#FB8C00",
+      "Sim: Collapsing boundary" = "#E53935"
+    ),
+    name = NULL
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Real data"                = "#1565C0",
+      "Sim: Variable drift"      = "#FB8C00",
+      "Sim: Collapsing boundary" = "#E53935"
+    ),
+    name = NULL
+  ) +
+  labs(
+    x       = "Signed RT  (positive = correct,  negative = error)",
+    y       = "Density"
+  ) +
+  theme_minimal(base_size = 16) +
+  scale_x_continuous(limits = c(-3.5,3.5))+
+  theme(legend.position = "top", panel.grid.minor = element_blank())
+
+p + geom_magnify(from = c(-3.5,-2,0,0.05), to = c(-3.5,-2,0.3,0.5))
+```
+
+
+Does the skew of the varying drift depend on the size of the varying drift?
+
+```{r, fig.height=7,fig.width=12}
+COH      <- c(0.05, 0.1, 0.2, 0.4, 0.6,0.8)
+
+dqq = rbind(
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 1, sigma = SIGMA, t0 = 0.3,
+  eta = 0, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(eta = 0),
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 1, sigma = SIGMA, t0 = 0.3,
+  eta = 0.5, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(eta = 0.5),
+
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 1, sigma = SIGMA, t0 = 0.3,
+  eta = 1, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(eta = 1),
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 1, sigma = SIGMA, t0 = 0.3,
+  eta = 1.5, sigma_a = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(eta = 1.5)
+
+)
+
+dqq %>% 
+  mutate(signed_coh = abs(signed_coh), correct = as.factor(correct)) %>% 
+  mutate(rt = ifelse(correct == 1, rt,-rt)) %>%
+  ggplot(aes(x = rt, fill = correct, col = correct))+
+  geom_density(alpha = 0.2, linewidth = 0.9) +
+  facet_grid(eta~signed_coh, scales = "free", labeller = label_both)+
+  scale_x_continuous(limits = c(-4,4))+
+  theme_minimal(base_size = 16)+
+    scale_colour_manual(
+    values = c(
+      "#E53935","darkgreen"
+    ),
+    name = NULL
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#E53935","darkgreen"
+    ),
+    name = NULL
+  )
+```
+
+
+Does not seem like it.
+
+Now what about the collapsing boundary? Does the rate at which it decreases change the shape?
+
+
+
+
+```{r, fig.height=7,fig.width=12}
+
+
+COH      <- c(0.05, 0.2, 0.4, 0.6,0.8)
+
+dqq = rbind(
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 2, sigma = SIGMA, t0 = 0.3,
+  eta = 0, sigma_a = 0, collapse_rate = 0,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(collapse_rate = 0),
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 2, sigma = SIGMA, t0 = 0.3,
+  eta = 0, sigma_a = 0, collapse_rate = 0.5,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(collapse_rate = 0.5),
+
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 2, sigma = SIGMA, t0 = 0.3,
+  eta = 0, sigma_a = 0, collapse_rate = 1,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(collapse_rate = 1),
+simulate_ddm(
+  coh_levels = COH, n_per_cond = N,
+  delta = DELTA, a = 2, sigma = SIGMA, t0 = 0.3,
+  eta = 0, sigma_a = 0, collapse_rate = 2,
+  variant = "Variable drift  (\u03b7 = 1)  +  Fixed boundary"
+) %>% mutate(collapse_rate = 2)
+
+)
+
+dqq %>% 
+  mutate(signed_coh = abs(signed_coh), correct = as.factor(correct)) %>% 
+  mutate(rt = ifelse(correct == 1, rt,-rt)) %>%
+  ggplot(aes(x = rt, fill = interaction(correct,signed_coh), col = interaction(correct,signed_coh)))+
+  geom_density(alpha = 0.2, linewidth = 0.9) +
+  facet_grid(~collapse_rate, scales = "free", labeller = label_both)+
+  scale_x_continuous(limits = c(-4,4))+
+  theme_minimal(base_size = 16)+
+    scale_colour_manual(
+    values = c(
+      "orange","lightgreen","#E53935","#4BE84F","red","green2","red3","darkgreen","darkred","#1B5E20"
+    ),
+    name = NULL
+  ) +
+  scale_fill_manual(
+    values = c(
+      "orange","lightgreen","#E53935","#4BE84F","red","green2","red3","darkgreen","darkred","#1B5E20"
+    ),
+    name = NULL
+  )
+
+```
+
+
+
+
+```{r, fig.height=7,fig.width=12}
+a = c(0.5, 1, 2, 4)
+collapse_rate = c(0, 0.5, 1, 2)
+
+get_sim = function(a, collapse_rate){
+
+  simulate_ddm(
+    coh_levels = COH,    n_per_cond = N,    delta = DELTA,a = a,    sigma = SIGMA,t0 = 0.3,    eta = 0,    sigma_a = 0, collapse_rate = collapse_rate,
+    variant = "Variable drift  (η = 1)  +  Fixed boundary") %>%
+    mutate(
+      collapse_rate = collapse_rate,
+      a = a)
+}
+
+pars = expand.grid(
+  a = a,
+  collapse_rate = collapse_rate
+)
+
+qq = lapply(
+  seq_len(nrow(pars)),
+  function(i) {
+    get_sim(
+      a = pars$a[i],
+      collapse_rate = pars$collapse_rate[i]
+    )
+  }
+)
+
+qq = dplyr::bind_rows(qq)
+
+qq %>% 
+  mutate(signed_coh = abs(signed_coh), correct = as.factor(correct)) %>% 
+  mutate(rt = ifelse(correct == 1, rt,-rt)) %>%
+  ggplot(aes(x = rt, fill = interaction(correct,signed_coh), col = interaction(correct,signed_coh)))+
+  geom_density(alpha = 0.2, linewidth = 0.9) +
+  facet_grid(a~collapse_rate, scales = "free", labeller = label_both)+
+  scale_x_continuous(limits = c(-4,4))+
+  theme_minimal(base_size = 16)+
+    scale_colour_manual(
+    values = c(
+      "orange","lightgreen","#E53935","#4BE84F","red","green2","red3","darkgreen","darkred","#1B5E20"
+    ),
+    name = NULL
+  ) +
+  scale_fill_manual(
+    values = c(
+      "orange","lightgreen","#E53935","#4BE84F","red","green2","red3","darkgreen","darkred","#1B5E20"
+    ),
+    name = NULL
+  )
+```
+
+
+
+if this is true then we would expect there to be fatter tails in trials after trials with low confidence regardless of accuracy i.e. people are more cautious after thinking they made a misstake
+
+
+```{r, fig.height=7,fig.width=12}
+q_levels <- c("Q1 (least confident)", "Q2", "Q3", "Q4 (most confident)")
+
+dd %>% group_by(ID) %>% 
+  ungroup() %>%
+  arrange(ID, trial_n) %>%
+  mutate(
+    next_rt = lead(RT)
+  ) %>%
+  mutate(
+    conf_group = case_when(
+      Confidence <= quantile(Confidence, 0.25) ~ "Q1 (least confident)",
+      Confidence <= quantile(Confidence, 0.50) ~ "Q2",
+      Confidence <= quantile(Confidence, 0.75) ~ "Q3",
+      TRUE                     ~ "Q4 (most confident)"
+    ),
+    conf_group = factor(conf_group, levels = q_levels)
+  ) %>% ungroup() %>% 
+    group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  )%>%
+  ungroup() %>% 
+  ggplot(aes(x = next_rt, fill = conf_group, col = conf_group)) +
+   geom_density(alpha = 0.1, linewidth = 0.9) +
+  facet_wrap(~coherence_rank, scales = "free", labeller = label_both)+
+  scale_x_continuous(limits = c(-4,4))+
+  theme_minimal(base_size = 16)+
+    scale_colour_manual(
+    values = c(
+      "darkred","orange","green","#1B5E20"
+    ),
+    name = NULL
+  ) +
+  scale_fill_manual(
+    values = c(
+      "darkred","orange","green","#1B5E20"
+    ),
+    name = NULL
+  )
+```
+
+
+```{r, fig.height=7,fig.width=12}
+dd %>% group_by(ID) %>% 
+  ungroup() %>%
+  arrange(ID, trial_n) %>%
+  mutate(
+    next_rt = lead(RT)
+  ) %>%
+  mutate(
+    conf_group = case_when(
+      Confidence <= quantile(Confidence, 0.25) ~ "Q1 (least confident)",
+      Confidence <= quantile(Confidence, 0.50) ~ "Q2",
+      Confidence <= quantile(Confidence, 0.75) ~ "Q3",
+      TRUE                     ~ "Q4 (most confident)"
+    ),
+    conf_group = factor(conf_group, levels = q_levels)
+  ) %>% ungroup() %>% 
+    group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  )%>%
+  ungroup() %>% 
+  group_by(ID,conf_group,coherence_rank) %>% 
+  summarize(mean = median(next_rt)) %>% 
+  group_by(conf_group,coherence_rank) %>% 
+  summarize(next_rt = mean(mean), se = sd(mean)/sqrt(n())) %>% 
+  drop_na() %>% 
+  ggplot(aes(x = conf_group, y = next_rt, col = coherence_rank))+
+  geom_pointrange(aes(ymin = next_rt-2*se, ymax = next_rt+2*se), position = position_dodge(width = 0.2))+
+  geom_line(aes(group = coherence_rank), position = position_dodge(width = 0.2))+
+  theme_minimal(base_size = 16)
+
+```
+
+
+
+```{r, fig.height=10,fig.width=16}
+dd %>% group_by(ID) %>% 
+  ungroup() %>%
+  arrange(ID, trial_n) %>%
+  mutate(
+    next_rt = lead(RT)
+  ) %>% 
+  mutate(
+    conf_group = case_when(
+      Confidence <= quantile(Confidence, 0.25) ~ "Q1 (least confident)",
+      Confidence <= quantile(Confidence, 0.50) ~ "Q2",
+      Confidence <= quantile(Confidence, 0.75) ~ "Q3",
+      TRUE                     ~ "Q4 (most confident)"
+    ),
+    conf_group = factor(conf_group, levels = q_levels)
+  ) %>% ungroup() %>% 
+    group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  )%>%
+  mutate(coherence_rank_next = lead(coherence_rank)) %>% 
+  ungroup() %>% 
+  group_by(ID,conf_group,coherence_rank,coherence_rank_next) %>% 
+  summarize(mean = median(next_rt)) %>% 
+  group_by(conf_group,coherence_rank,coherence_rank_next) %>% 
+  summarize(next_rt = mean(mean), se = sd(mean)/sqrt(n())) %>% 
+  drop_na() %>% 
+  ggplot(aes(x = conf_group, y = next_rt, col = coherence_rank))+
+  geom_pointrange(aes(ymin = next_rt-2*se, ymax = next_rt+2*se), position = position_dodge(width = 0.2))+
+  geom_line(aes(group = coherence_rank), position = position_dodge(width = 0.2))+
+  theme_minimal(base_size = 16)+
+  facet_wrap(~coherence_rank_next, scales = "free",labeller = label_both, ncol = 3)+
+  theme(legend.position = "bottom")
+```
+
+
+
+
+```{r, fig.height=10,fig.width=16}
+
+bb = dd %>%  group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  ) %>% mutate(XX = abs(X))
+
+dd %>%  group_by(ID) %>%
+  mutate(
+    coherence_rank = dense_rank(coherence),
+    coherence_rank = factor(
+      coherence_rank,
+      levels = 1:5,
+      labels = c(
+        "Lowest",
+        "Next Lowest",
+        "Middle",
+        "Next Highest",
+        "Highest"
+      )
+    )
+  ) %>% 
+  ungroup() %>% 
+  mutate(IJT = cut(interval,5)) %>% 
+  group_by(IJT,ID,Correct,coherence_rank) %>% summarize(mean = mean(Confidence)) %>% 
+  group_by(IJT,Correct,coherence_rank) %>% 
+  summarize(meann = mean(mean), se = sd(mean)/sqrt(n())) %>% 
+  ggplot(aes(x = coherence_rank, y = meann, ymin = meann- 2*se, ymax = meann+2*se, col = as.factor(Correct)))+facet_wrap(~IJT)+geom_pointrange()
+  
+  
+summary(lmerTest::lmer(Confidence ~ Correct*XX*interval + (XX | ID), data = bb))
+```
+

@@ -181,11 +181,135 @@ plan(multisession, workers = 3)
 safe_function <- possibly(fit, otherwise = "Error")
 
 # Run 20 times in parallel
-results_list <- future_map(1:50, ~ safe_function(), .progress = T)
+results_list <- future_map(1:12, ~ safe_function(), .progress = T)
 
-saveRDS(results_list,here::here("Simulations","Heurestic","50_sim_mcmc_300trials_finalHeu_X1_compressed.RData"))
+saveRDS(results_list,here::here("Simulations","Heurestic","50_sim_mcmc_1000trials_finalHeu_X1_compressed.RData"))
 
 # results_list = readRDS("~/RDM-metacognition/Simulations/Heurestic/50_sim_mcmc_300trials_finalHeu_X1_compressed.RData")
 
 results_list = results_list[-which(results_list == "Error")]
 ```
+
+
+
+```{r}
+map_dfr(results_list,1) %>% filter(div == 0) %>% ggplot(aes(x = as.factor(N), y = mean))+geom_boxplot()+facet_wrap(~variable, scales = "free")+
+  ggtitle("BRMS_Matio (N_bins)")
+
+map_dfr(results_list,2)%>% pivot_longer(cols = c("dprime","c","metaD","Ratio"), values_to = "mean",names_to = "variable")%>% 
+  ggplot(aes(x = as.factor(N), y = mean))+geom_boxplot()+facet_wrap(~variable, scales = "free")+
+  ggtitle("FREQ_Matio (N_bins)")
+```
+
+## BRMS vs frequenstic
+```{r,fig.height=8,fig.width=12}
+inner_join(map_dfr(results_list,1) %>% filter(div == 0),
+           map_dfr(results_list,2)%>% 
+             rename(dp = dprime,c = c, mdp = metaD,mratio = Ratio) %>% 
+             pivot_longer(cols = c("dp","c","mdp","mratio"), values_to = "frq_mean",names_to = "variable")) %>% 
+  ggplot(aes(x = mean, y = frq_mean))+geom_point()+xlab("BRMS-estimate")+geom_abline()+
+  ggtitle("Freq vs BRMS")+
+  facet_wrap(~variable, scales = "free")+
+  theme_classic(base_size = 14)
+```
+
+
+
+## BRMS vs heuretstic and simulations:
+
+```{r,fig.height=8,fig.width=12}
+rbind(map_dfr(results_list,1) %>% filter(div == 0 & N == 4) %>% filter(variable %in% c("mratio"))%>% mutate(simulated = NA) %>%  
+        select(variable,simulated, mean,q5,q95,ID) %>% mutate(model = "BRMS"),
+           map_dfr(results_list,3) %>% filter(div == 0) %>% select(variable,simulated,mean,q5,q95,ID) %>% 
+             filter(variable %in% c("mratio")) %>% mutate(model = "heu", variable = ifelse(variable == "beta","c",variable)) 
+           ) %>% select(-simulated)%>% pivot_wider(names_from = "model",values_from = c("mean","q5","q95")) %>% 
+  ggplot(aes(x = mean_BRMS, y = mean_heu))+geom_pointrange(aes(xmin = q5_BRMS,xmax = q95_BRMS))+
+  ggtitle("Heurestic vs BRMS_Mratio")+
+  geom_pointrange(aes(ymin = q5_heu,ymax = q95_heu))+
+  # geom_abline()+
+  facet_wrap(~variable, scales = "free")+
+  theme_classic(base_size = 14)
+    # scale_x_continuous(limits = c(0,10))+
+    # scale_y_continuous(limits = c(0,10))
+
+gg = rbind(map_dfr(results_list,1) %>% filter(div == 0 & N == 4) %>% filter(variable %in% c("mratio"))%>% mutate(simulated = NA) %>%  
+        select(variable,simulated, mean,q5,q95,ID) %>% mutate(model = "BRMS"),
+           map_dfr(results_list,3) %>% filter(div == 0) %>% select(variable,simulated,mean,q5,q95,ID) %>% 
+             filter(variable %in% c("mratio")) %>% mutate(model = "heu", variable = ifelse(variable == "beta","c",variable)) 
+           ) %>% select(-simulated)%>% pivot_wider(names_from = "model",values_from = c("mean","q5","q95")) 
+
+cor.test(gg$mean_BRMS,gg$mean_heu)
+
+bb = inner_join(map_dfr(results_list,1) %>% filter(div == 0 & N == 4) %>% filter(variable %in% c("mratio"))%>%
+        select(variable, mean,q5,q95,ID),
+           map_dfr(results_list,3) %>% filter(div == 0) %>% filter(variable %in% c("mratio")) %>% select(simulated,ID) 
+           )
+
+bb %>%   ggplot(aes(x = simulated, y = mean, ymin = q5, ymax = q95))+geom_pointrange()+geom_abline()+
+  ggtitle("Simulated vs BRMS_Mratio")+
+  facet_wrap(~variable, scales = "free")+
+  theme_classic(base_size = 14)
+
+cor.test(bb$mean,bb$simulated)
+
+```
+
+
+
+
+## FREQ vs heuretstic and simulations:
+
+```{r}
+rbind(
+  map_dfr(results_list,2) %>% filter(N == 4)%>% mutate(mratio = Ratio) %>% select("mratio","c","ID","model") %>%  
+    pivot_longer(cols = c("mratio","c"), names_to = "variable",values_to  = "mean") %>% mutate(simulated = NA, q5 = NA, q95 = NA) %>% 
+        select(variable,simulated, mean,q5,q95,ID,model),
+      map_dfr(results_list,3) %>% filter(div == 0) %>% select(variable,simulated,mean,q5,q95,ID) %>% 
+             filter(variable %in% c("mratio","beta")) %>% mutate(model = "heu", variable = ifelse(variable == "beta","c",variable)) 
+           ) %>% 
+  select(-simulated)%>% pivot_wider(names_from = "model",values_from = c("mean","q5","q95")) %>% 
+  ggplot(aes(x = mean_ML, y = mean_heu))+
+  ggtitle("Heurestic vs Freq_Mratio")+
+  geom_pointrange(aes(ymin = q5_heu,ymax = q95_heu))+
+  geom_abline()+
+  facet_wrap(~variable, scales = "free")
+    # scale_x_continuous(limits = c(0,10))+
+    # scale_y_continuous(limits = c(0,10))
+
+
+
+inner_join( map_dfr(results_list,2) %>% filter(N == 4)%>% mutate(mratio = Ratio) %>% select("mratio","c","ID","model") %>%  
+    pivot_longer(cols = c("mratio","c"), names_to = "variable",values_to  = "mean") %>% filter(variable == "mratio") %>% 
+        select(variable, mean,ID),
+           map_dfr(results_list,3) %>% filter(div == 0) %>% filter(variable %in% c("mratio")) %>% select(simulated,ID) 
+           ) %>%  
+  ggplot(aes(x = simulated, y = mean))+geom_point()+geom_abline()+
+  ggtitle("Simulated vs Freq_Mratio")+
+  facet_wrap(~variable, scales = "free")
+
+```
+
+## heuretstic vs  simulations:
+
+
+```{r,fig.height=8,fig.width=12}
+map_dfr(results_list,3) %>% filter(div == 0) %>% select(variable,simulated,mean,q5,q95,ID) %>% 
+  ggplot(aes(x = simulated, y = mean))+
+  ggtitle("Heurestic vs Simulated")+
+  geom_pointrange(aes(ymin = q5,ymax = q95))+
+  geom_abline()+
+  facet_wrap(~variable, scales = "free")
+
+hh = map_dfr(results_list,3) %>% filter(div == 0 & ess_tail > 400& ess_bulk > 400 & variable == "mratio") %>% 
+  select(variable,simulated,mean,q5,q95,ID) 
+hh %>% ggplot(aes(x = simulated, y = mean))+
+  ggtitle("Heurestic vs Simulated")+
+  geom_pointrange(aes(ymin = q5,ymax = q95))+
+  geom_abline()+
+  theme_classic(base_size = 14)
+
+
+cor.test(hh$mean,hh$simulated)
+
+```
+

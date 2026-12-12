@@ -31,6 +31,7 @@ book:
     - part2-current-model.qmd
     - part3-design-methods.qmd
     - part4-sequential-sampling.qmd
+    - part5-model-amendment.qmd
     - references.qmd
 
 affiliations:

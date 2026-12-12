@@ -1,0 +1,508 @@
+# Part 5: Amendment to the Model
+
+## Purpose of this amendment
+
+This chapter documents an amendment to the computational model described in the earlier parts of the preregistration. The original derivation assumes that participants are computing, either explicitly or implicitly, the probability that their first-order choice is correct. We now have reason to believe that this assumption is not justified.
+
+In particular, when assuming that the agent computes the probability of being correct one has to deal with the fact that the stimulus intensity $X$ appears in the formula. This gives rise to two problems, one theoretical and one empirical. The theoretical problem is how does the rater know the stimulus intensity? The empirical problem is that when the stimulus intensity appears in the numerator, then when the stimulus intensity is 0 confidence should always be equal to 0.5, which has empirically been shown to not be the case (see part 1). In our inital formulation we circumvented this problem by setting this particular stimulus intensity value to 1, now we revisit this problem and in this amendment we provide a revised interpretation.
+
+## Motivation for the amendment
+
+The model in Parts 1 to 4 is built around the idea that confidence is related to an estimate of choice correctness. That assumption was useful for deriving the original version of the model, but we now believe that confidence may instead reflect a different latent quantity, the probability that the information accessible to the rater is above the criterion.
+
+The main reasons for revisiting the model are that the original derivation makes two strong assumption:
+
+- The assumption of the rater having access to the stimulus intensity, which was circumvented by setting $x = 1$ - which is not satisfactory.
+- The mathematical assumption that we could approximate the inverse logit function with the cumulative normal.
+- the shift in the psychometric function and confidence curves is not due to evidence being biased, but due to a criterion.
+
+## What changes in the model
+
+In the original derivation, confidence was treated as the probability that the choice was correct. That formulation implicitly requires the rater to have access to the objective stimulus intensity $X_i$. We now think that this assumption is too strong, so we amend the model and interpret confidence as a probability over the rater's latent evidence instead.
+
+For the choice model, we keep the same marginalization as before which
+
+$$
+P(a = 1 \mid D_i, X_i) = \Phi\left(\frac{D_i \cdot X_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right) \tag{1}
+$$
+
+The action is noisy through $\sigma_c$ so the generative story is that the actor compares an evidence draw $e  \sim \mathcal{N}(X_iD_i, \sigma_e)$ to a noisy criterion $c_i \sim \mathcal{N}(\beta,\sigma_c)$ and responds 1 when $e_i > c_i$
+
+Now we added a lapse rate without linking it to the generative story below we do this:
+
+The agent had the following policy for making decisions based on the noisy criterion and evidence with the lapse rate ($\lambda$) being 0:
+
+$$
+a_i = \begin{cases}+1 & \text{if } e_i > c_i \\ -1 & \text{if } e_i \le c_i\end{cases}
+$$
+
+Now introducing lapse trials $L_i$ that happen with a porbability of $\lambda$ here we assume that the subject responds randomly and ignores both the evidence and criterion.
+$$
+\lambda = p(L_i)
+$$
+
+Now we can compute the probability of responding '1' using the law of total probability, as there are now two ways for the participant to respond '1'. 
+Either they lapse and randomly select response '1', or they do not lapse and respond '1' based on the difference in evidence and their criterion.
+
+$$
+P(a_i = 1 \mid D_i, X_i)
+=
+P(L_i = 1)P(a_i = 1 \mid L_i = 1) +
+P(L_i = 0)P(a_i = 1 \mid L_i = 0, D_i, X_i)
+$$
+
+As we assume that subjects choice randomly when they lapse we have $p(a_i = 1\mid L_i = 1) = 0.5$ and that there are only two options so the probabiliies of lapsing and not lapsing are complementary we have $p(L_i = 1) = \lambda$ $p(L_i = 0) = 1-\lambda$
+
+inserting this we have:
+
+$$
+P(a_i = 1 \mid D_i, X_i) = \lambda \frac{1}{2}
++
+(1-\lambda)
+\Phi\left(
+\frac{D_iX_i - \beta}
+{\sqrt{\sigma_e^2 + \sigma_c^2}}
+\right)
+$$
+
+## Confidence Ratings
+
+Now we move to the confidence ratings, as before, we assume that the rater gets a noisy estimate of the actor's evidence:
+
+$$
+r_i \sim \mathcal{N}(e_i,\sigma_m)
+$$
+
+Instead of computing the probability that the choice was correct as confidence, we define confidence as the probability that the rater's latent evidence is above the criterion:
+
+
+$$
+\text{confidence}_i = 
+\begin{cases}
+P(r_i > c_i), & \text{if } a_i = 1 \\
+1 - P(r_i > c_i), & \text{if } a_i = -1
+\end{cases}
+$$
+as we have that $p(r_i < c_i) = 1 - p(r_i > c_i)$
+
+Taking advantages of the fact that $r_i - c_i$ is normally distributed the probability that $r_i$ is above the criterion is
+
+$$
+P(r_i > c_i)  =\Phi\!\left(\frac{e_i- \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right)
+$$
+
+This probability involves the latent sensory evidence $e_i$, which one can take the expectation over (for now we ignore the fact that the action carries information about the latent evidence).
+
+$$
+\text{confidence}_i  = \mathbb{E}\!\left[\Phi\!\left(\frac{e_i- \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right)\right]
+$$
+
+This expectation can be calculated because $e_i$ is normally distributed (as we assume its independent of the action) and the expectation of a random random variable inside a function can be written as the general formula.
+
+$$
+\mathbb{E(f(X))} = \int_{-\infty}^\infty f(x) \ p(x) dx
+$$
+
+
+$$
+\text{confidence}_i=\int_{-\infty}^{\infty}\Phi\left(\frac{e_i-\beta}{\sqrt{\sigma_m^2+\sigma_c^2}}\right)p(e_i)de_i
+$$
+we can write the numerator as another random variable. $y_i \sim \mathcal{N}(D_iX_i-\beta,\sigma_e)$ and substituting variables, with $b = \frac{1}{\sqrt{\sigma_m^2 + \sigma_c^2}}$
+
+$$
+\int_{-\infty}^\infty \Phi(b \cdot y_i) \ p(y_i) dy_i
+$$
+
+with $y_i \sim \mathcal{N}(\mu_Y,\sigma_Y)$
+
+This integral can be shown to have the [solution](https://www.tandfonline.com/doi/abs/10.1080/03610918008812164):
+
+$$
+\Phi \left(\frac{\mu_Y \cdot b}{\sqrt{1+\sigma_Y^2 \cdot b^2}}\right)
+$$
+
+
+Given that $y_i \sim \mathcal{N}(D_iX_i-\beta,\sigma_e)$, we get:
+
+$$
+\text{confidence}_i =
+\Phi \left(\frac{(D_iX_i-\beta) \cdot \frac{1}{\sqrt{\sigma_m^2 + \sigma_c^2}}}{\sqrt{1+ \cdot \frac{\sigma_e^2}{\sigma_m^2 + \sigma_c^2}}}\right)
+$$
+
+
+simplifying
+
+<!-- $$ -->
+<!-- \text{confidence}_i = -->
+<!-- \Phi \left(\frac{D_iX_i-\beta}{\sqrt{(1+ \cdot \frac{\sigma_e^2}{\sigma_m^2 + \sigma_c^2}) \cdot \sigma_m^2 + \sigma_c^2}}\right) -->
+<!-- $$ -->
+
+
+$$
+\text{confidence}_i =
+\Phi \left(\frac{D_iX_i-\beta}{\sqrt{\sigma_m^2 + \sigma_c^2+\sigma_e^2}}\right)
+$$
+
+Now from our initial assumption of confidence we had:
+
+$$
+\text{confidence}_i = 
+\begin{cases}
+P(r_i > c_i), & \text{if } a_i = 1 \\
+1 -P(r_i > c_i), & \text{if } a_i = -1
+\end{cases}
+$$
+meaning that for $a = -1$ we get:
+
+$$
+\text{confidence}_i =
+1- \Phi \left(\frac{D_iX_i-\beta}{\sqrt{\sigma_m^2 + \sigma_c^2+\sigma_e^2}}\right)
+$$
+
+
+By ignoring the information contained in the action, the expectation is taken with respect to the marginal Gaussian distribution of $e_i$. This allows us to use the identity for the expectation of a Gaussian cumulative distribution under a Gaussian random variable. Once we instead condition on the observed action, the latent evidence distribution is no longer Gaussian and this identity no longer applies. 
+
+We can write the expectation when accounting for the action as.
+
+$$
+\text{confidence}_i  = \int_{-\infty}^{\infty} P(r_i-c_i>0\mid e_i)\, p(e_i\mid a_i=1)\, de_i = 
+\mathbb{E}\!\left[\Phi\!\left(\frac{e_i- \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right) \middle| a_i = 1\right]
+
+$$
+
+The problem here as outlined above is that $p(e_i\mid a_i=1)$ is no longer Gaussian and our previous formulation is no longer applicable.
+
+To get to a closed-form approximation, we can moment-match the mean the conditional distribution of $e_i$ given the action. This means we approximate:
+
+$$
+P(\text{confidence}_i \mid a_i = 1) = 
+\mathbb{E}\!\left[\Phi\!\left(\frac{e_i- \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right) \middle| a_i = 1\right] \approx
+\Phi\!\left(\frac{\mathbb{E}(e_i- \beta \mid a_i = 1)}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right)
+$$
+
+The conditional mean can be substituted from the truncated-normal derivation:
+
+$$
+\mathbb{E}(e_i-\beta \mid a_i = 1) = (X_iD_i - \beta) + \frac{\sigma_e^2}{\sqrt{\sigma_e^2 + \sigma_c^2}} \lambda\!\left(\frac{X_iD_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right)
+$$
+
+which for the oppisite action becomes:
+
+$$
+\mathbb{E}(e_i-\beta \mid a_i = -1) = (X_iD_i - \beta) - \frac{\sigma_e^2}{\sqrt{\sigma_e^2 + \sigma_c^2}} \lambda\!\left(-\frac{X_iD_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right)
+$$
+
+where $\lambda(x)$ is the inverse Mills ratio,
+
+$$
+\lambda(x) = \frac{\phi(x)}{\Phi(x)}
+$$
+
+Combining these pieces gives the approximation
+
+$$
+P(\text{confidence}_i \mid a_i) \approx 
+\begin{cases}
+\Phi\!\left(\frac{\mathbb{E}(e_i-\beta \mid a_i = 1)}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right), & \text{if } a_i = 1 \\
+1 - \Phi\!\left(\frac{\mathbb{E}(e_i-\beta \mid a_i = -1)}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right), & \text{if } a_i = -1
+\end{cases}
+$$
+
+which when written out becomes.
+
+$$
+P(\text{confidence}_i \mid a_i) \approx 
+\begin{cases}
+\Phi\!\left(\frac{X_iD_i - \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}} +  \frac{\sigma_e^2}{\sqrt{\sigma_m^2 + \sigma_c^2}\sqrt{\sigma_e^2 + \sigma_c^2}} \lambda\!\left(\frac{X_iD_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right)\right), & \text{if } a_i = 1 \\
+1 - \Phi\!\left(\frac{X_iD_i - \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}} -  \frac{\sigma_e^2}{\sqrt{\sigma_m^2 + \sigma_c^2}\sqrt{\sigma_e^2 + \sigma_c^2}} \lambda\!\left(-\frac{X_iD_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right)\right), & \text{if } a_i = -1
+\end{cases}\tag{3}
+$$
+
+
+The approximation applied here where we approximate $\mathbb{E[\Phi(x)]}$ with $\Phi(\mathbb{E[x]})$, essentially assumes that the variance of the argument inside the cumulative normal is negligible. Further from Jensen's inequality it is well known that for a concave function $f(.)$ this approximation at worst least to an overestimation of the real function.
+
+$$
+\mathbb{E[f(x)]} \le f(\mathbb{E[x]})
+$$
+
+whereas for a convex function $g(.)$ the approximation leads at worst to an underestimation:
+
+$$
+\mathbb{E[g(x)]} \ge f(\mathbb{g[x]})
+$$
+
+As the cumulative normal distribution $\Phi(x)$ is concave for $x < 0$ and convex for $x > 0$ the bias of the approximation will depend on the argument. Below we simulate from the marginalized model and plot the approximation on top.
+
+$$
+P(\text{confidence}_i \mid a_i = 1) = 
+\mathbb{E}\!\left[\Phi\!\left(\frac{e_i- \beta}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right) \middle| a_i = 1\right] \approx
+\Phi\!\left(\frac{\mathbb{E}(e_i- \beta \mid a_i = 1)}{\sqrt{\sigma_m^2 + \sigma_c^2}}\right)
+$$
+
+```{r}
+library(tidyverse)
+
+set.seed(123)
+
+# Parameters
+x = seq(-2, 2, length.out = 1000)
+
+sigmae = 0.5
+sigmac = 0
+sigmam = 0.5
+beta = 0
+metabias = 0.09
+
+n_sim = 10000
+
+# Simulate
+sim = crossing(
+  x = x,
+  sim = 1:n_sim
+) %>%
+  mutate(
+    # Evidence
+    e = rnorm(n(), mean = x, sd = sigmae),
+    
+    # Criterion
+    c = rnorm(n(), mean = beta, sd = sigmac),
+    
+    # Choice
+    a = as.integer(e > c)
+  )
+
+results = sim %>%+
+  group_by(x, a) %>%
+  summarise(
+    
+    # Exact:
+    # E[ Phi((e-beta)/sqrt(...)) | a ]
+    exact = mean(
+      pnorm(
+        (if_else(a == 1, e - beta, beta - e)) /
+          sqrt(sigmam^2 + sigmac^2)
+      )
+    ),
+    
+    # Approximation:
+    # Phi(E[direction * (e-beta) | a] / sqrt(...))
+    approximation = pnorm(
+      (mean(
+        if_else(a == 1, e - beta, beta - e)
+      ) /
+        sqrt((sigmam+0.2)^2 + sigmac^2)) + metabias
+    ),
+    
+    difference = exact - approximation,
+    
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    action = if_else(a == 1, "a = 1", "a = 0")
+  )
+
+
+results %>% filter(n > 1000) %>% ggplot(aes(x = x, y = difference, col = action))+geom_point()
+results %>% filter(n > 1000)%>% ggplot(aes(x = x, y = exact, col = action))+geom_point()
+results %>% filter(n > 1000)%>% ggplot(aes(x = x, y = approximation, col = action))+geom_point()
+results %>% 
+  filter(n > 1000) %>% 
+  ggplot(aes(x = x, col = action)) +
+  
+  # Exact
+  geom_line(
+    aes(y = exact, linetype = "Exact"),
+    alpha = 0.5
+  ) +
+  
+  # Approximation
+  geom_line(
+    aes(y = approximation, linetype = "Approximation"),
+    alpha = 0.5
+  ) +
+  
+  labs(
+    x = "x",
+    y = "Confidence",
+    col = "Action",
+    shape = "Method"
+  ) +
+  scale_shape_manual(values = c(1,2))+
+  theme_classic()
+```
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+
+
+Having shown that the approximation generally follows the real generative process we now turn to the assumption of choice varability and what it means theoretically for second order performance.
+
+## Choice varability.
+
+When outlining the above model we assumed, counter to most Signal detection models, that the agent might not reliably produce the same actions given the same latent evidence. This assumption is generally not challenged in models of standard signal detection theory as from the equations (1 or 2) one can see that choice varability $\sigma_c$ and the evidence noise $\sigma_e$ can exchange values interchangeability and thus produce a set of non-identifiable parameters. However, when confidence ratings are added to estimation process these two parameters interact differently with how confidence ratings are produced, particularly because the binary action gives independent information to the rater. We showcase this below by plotting the expected value of the psychometric function and the confidence curves for two agents. The first agent has no choice varability $\sigma_c = 0$ and evidence noise $\sigma_e = 1$. The other agent has the same total noise in the decision process i.e. $\sqrt{\sigma_c^2 + \sigma_e^2} = 1$ but the noise is equally split between the two noise sources i.e. $\sigma_c = \sigma_c = \frac{1}{\sqrt{2}}$. Below we assume no lapses a metacognitive noise of 1 and a citerion of 0 i.e. $\lambda = 0$ & $\sigma_m = 1$ & $C = 0$
+
+
+
+
+
+```{r, fig.height=8,fig.width=8,echo = FALSE}
+source(here::here("scripts","scripts_sigmac.R"))
+
+pacman::p_load(tidyverse,patchwork)
+p1 = plot_joint(simulate_joint_agents(
+  n_trials = 10000,
+    crition = 0,
+    sigmae_log = log(1),
+    sigmac_log = log(1e-10),       #close enough to 0
+    lapse = NA,
+    sigmam_log = log(1),
+    confprec_log = NA,
+    seed = 1997))+ 
+  labs(y = "P('faster)' \n Confidence (Wrong <-> Right)")+
+  ggtitle(bquote(sigma[e] == 1 ~ "," ~ sigma[c] == 0))+
+  theme(plot.title = element_text(hjust = 0.5))
+
+
+p2 = plot_joint(simulate_joint_agents(
+  n_trials = 10000,
+    crition = 0,
+    sigmae_log = log(1/sqrt(2)),
+    sigmac_log = log(1/sqrt(2)),
+    lapse = NA,
+    sigmam_log = log(1),
+    confprec_log = NA,
+    seed = 1997))+ 
+  labs(y = "")+
+  ggtitle(bquote(sigma[e] == 1/sqrt(2) ~ "," ~ sigma[c] == 1/sqrt(2)))+
+  theme(plot.title = element_text(hjust = 0.5))
+
+pp= (p1|p2)+
+  plot_layout(guides = "collect") &
+  theme(legend.position = "top")
+pp
+
+# ggsave(here::here("Multivariate-Metacognition-model","new","model derivation","figures","fig1.png"),pp, dpi = 600, height = 5,width = 7, units = "in")
+```
+
+![](figures/fig1.png)
+
+
+As is clearly visible from the above plot using confidence ratings it is possible to disentangle the two noise sources. Particularly we want to highlight that under the assumption that there is no choice varability ($\sigma_c = 0$) the confidence ratings can never fall below 0.5 (indicating guessing) and thus experiments applying a confidence scale ranging from "guessing" to "sure correct" implicitly assume that subjects do not have any choice varability. When relaxing this assumption we see that the confidence curves goes below 0.5 meaning that subjects can be aware of mistakes, i.e., reporting confidence below guessing or phrased differently confidence for the opposite action.
+
+
+Now without considering lapses in the generative process of confidence ratings we would get the following expected curves from the same parameters above but with $\lambda \approx 0.05$
+
+```{r, fig.height=8,fig.width=8,echo = FALSE}
+library(patchwork)
+p1 = plot_joint(simulate_joint_agents(
+  n_trials = 10000,
+    crition = 0,
+    sigmae_log = log(1),
+    sigmac_log = log(1e-10),       #close enough to 0
+    lapse_logit = -3,
+    sigmam_log = log(1),
+    confprec_log = NA,
+    seed = 1997))+ 
+  labs(y = "P('faster)' \n Confidence (Wrong <-> Right)")+
+  ggtitle(bquote(sigma[e] == 1 ~ "," ~ sigma[c] == 0~ "," ~ lambda == 0.05))+
+  theme(plot.title = element_text(hjust = 0.5))
+
+
+p2 = plot_joint(simulate_joint_agents(
+  n_trials = 10000,
+    crition = 0,
+    sigmae_log = log(1/sqrt(2)),
+    sigmac_log = log(1/sqrt(2)),
+    lapse_logit = -3,
+    sigmam_log = log(1),
+    confprec_log = NA,
+    seed = 1997))+ 
+  labs(y = "")+
+  ggtitle(bquote(sigma[e] == 1/sqrt(2) ~ "," ~ sigma[c] == 1/sqrt(2)~ "," ~ lambda == 0.05))+
+  theme(plot.title = element_text(hjust = 0.5))
+
+po = (p1|p2)+
+  plot_layout(guides = "collect") &
+  theme(legend.position = "top")
+
+pp
+# ggsave(here::here("Multivariate-Metacognition-model","new","model derivation","figures","fig2.png"),po, 
+       # dpi = 600, height = 5,width = 7, units = "in")
+```
+
+
+![](figures/fig2.png)
+
+
+## Incorporating lapses
+
+We now introduce lapse rates into the generative process of the confidence ratings. This parameter represents the probability that the participant responds by guessing rather than relying on the available evidence. We assume that on a lapse trial, the subject will produce confidence ratings around the guessing point of the confidence scale i.e. 0.5. For lapses we had:
+
+$$
+L_i\sim\mathrm{Bernoulli}(\lambda),
+$$
+
+where
+
+$$
+P(L_i=1)=\lambda
+\\
+P(L_i=0)=1-\lambda.
+$$
+From the law of total probability we have:
+
+
+$$
+\begin{aligned}
+C_i^{\mathrm{new}}
+&=
+P(L_i=0)
+(C_i^{\mathrm{new}} \mid L_i = 0)+
+P(L_i=1)
+(C_i^{\mathrm{new}} \mid L_i = 1)
+\end{aligned}
+$$
+
+As we assume that when guessing on the binary choice the subject will report guessing in their confidence ratings we have
+$$
+(C_i^{\mathrm{new}} \mid L_i = 1) = 0.5
+$$
+
+Therefore, the final confidence model is
+$$
+\text{confidence}_i = (1-\lambda)C_i^{\mathrm{new}} + 0.5\lambda 
+$$
+where $P(\text{confidence}_i \mid a_i)$ is given by (3)
+
+The resulting model can be interpreted as a confidence model in which the lapse rate controls the probability that the participant's response is generated by guessing rather than by the evidence-based decision process. Because guessing corresponds to the midpoint of the confidence scale, the lapse rate shrinks confidence toward the guessing point.
+
+Importantly, this formulation treats $\lambda$ as the probability of an uninformative, guessing response. Consequently, $\lambda$ can range from $0$ to $1$. A value of $\lambda=0$ corresponds to no lapses, whereas $\lambda=1$ corresponds to all responses being generated by guessing, resulting in confidence equal to zero on the transformed scale.
+
+
+Below is a shiny app to simulate and try to see what the parameters do to behavioral outcomes.
+
+
+## Interactive simulator
+
+<div class="l-body-outset">
+
+<iframe
+  src="https://jesperfiscer.shinyapps.io/Multivariate_Confidence_Model/"
+  style="
+    width: 1000px;
+    height: 1000px;
+    border: none;
+  "
+  title="Multivariate Confidence Model Simulator">
+</iframe>
+
+</div>
+
+In words, the amendment does not change the choice model. It changes the interpretation of the computation of confidence: confidence is now the probability that the evidence accessible to the rater $r_i$ is above the criterion. An important thing to note here is that we here only assume the moment matching to get a closed form solution to the confidence formula, which (not explicitly written) was also assumed by the first derivation in the pre-registration.
+

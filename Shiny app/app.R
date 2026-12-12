@@ -6,7 +6,7 @@ library(shinydashboard)
 library(statConfR)
 
 # Source simulation functions
-source("simulation_functions.R")
+source(here::here("Shiny app","simulation_functions.R"))
 
 # Define UI
 ui <- dashboardPage(
@@ -32,17 +32,17 @@ ui <- dashboardPage(
               h4("Perceptual Noise", class = "section-header"),
               sliderInput("sigma_e", 
                 label = "Evidence Noise (sigma_e) [log scale]", 
-                min = -3, max = 0, value = -2, step = 0.1),
+                min = -10, max = 0, value = -2, step = 0.1),
               
               h4("Choice Noise", class = "section-header"),  
               sliderInput("sigma_k", 
                 label = "Criterion Variability (sigma_k) [log scale]", 
-                min = -3, max = 0, value = -2, step = 0.1),
+                min = -10, max = 0, value = -2, step = 0.1),
               
               h4("Metacognitive Noise", class = "section-header"),
               sliderInput("sigma_m", 
                 label = "Metacognitive Noise (sigma_m) [log scale]", 
-                min = -3, max = 0, value = -1, step = 0.1),
+                min = -10, max = 0, value = -1, step = 0.1),
               
               h4("Other Parameters", class = "section-header"),
               sliderInput("bias", 
@@ -105,7 +105,7 @@ ui <- dashboardPage(
           column(12,
             box(title = "About the Heuristic Model of Metacognition", 
               status = "info", solidHeader = TRUE, width = 12,
-              includeHTML("model_description.html")
+              includeHTML(here::here("Shiny app","model_description.html"))
             )
           )
         )
@@ -123,7 +123,7 @@ server <- function(input, output, session) {
   # Simulate data when button is clicked (random)
   observeEvent(input$simulate_btn, {
     withProgress(message = "Simulating...", value = 0, {
-      data <- simulate_data_mcmc_x1_custom(
+      data <- simulate_data_ri_above_0(
         n = input$n_trials,
         sigma_e = input$sigma_e,
         sigma_k = input$sigma_k,
@@ -141,7 +141,7 @@ server <- function(input, output, session) {
   # Simulate data from seed when button is clicked
   observeEvent(input$simulate_seed_btn, {
     withProgress(message = "Simulating from seed...", value = 0, {
-      data <- simulate_data_mcmc_x1_custom(
+      data <- simulate_data_ri_above_0(
         n = input$n_trials,
         sigma_e = input$sigma_e,
         sigma_k = input$sigma_k,
@@ -219,10 +219,11 @@ server <- function(input, output, session) {
     conf_data <- df %>%
       mutate(
         XD = X * D,
+        a_gauss = as.factor(a_gauss),
         XD_binned = round(XD * 20) / 20,
         ACC = as.factor(ifelse(ACC == 1, "Correct", "Error"))
       ) %>%
-      group_by(XD_binned, ACC) %>%
+      group_by(XD_binned, a_gauss) %>%
       summarize(
         mean_conf = mean(c_mu, na.rm = TRUE),
         sd_conf = sd(c_mu, na.rm = TRUE),
@@ -235,7 +236,7 @@ server <- function(input, output, session) {
     # Create plot
     conf_data %>%
       ggplot(aes(x = XD_binned, y = mean_conf,
-                 color = ACC, fill = ACC)) +
+                 color = a_gauss, fill = a_gauss)) +
       geom_point(size = 3, alpha = 0.6) +
       geom_errorbar(aes(ymin = mean_conf - 1.96*se,
                         ymax = mean_conf + 1.96*se),
@@ -243,14 +244,14 @@ server <- function(input, output, session) {
       geom_smooth(method = "loess", se = FALSE, alpha = 0.2) +
       geom_hline(yintercept = 0.5, linetype = 2)+
       geom_vline(xintercept = 0, linetype = 2)+
-      scale_color_manual(
-        name = "Accuracy",
-        values = c("Error" = "#d62728", "Correct" = "#2ca02c")
-      ) +
-      scale_fill_manual(
-        name = "Accuracy",
-        values = c("Error" = "#d62728", "Correct" = "#2ca02c")
-      ) +
+      # scale_color_manual(
+      #   name = "Accuracy",
+      #   values = c("Error" = "#d62728", "Correct" = "#2ca02c")
+      # ) +
+      # scale_fill_manual(
+      #   name = "Accuracy",
+      #   values = c("Error" = "#d62728", "Correct" = "#2ca02c")
+      # ) +
       labs(x = "Signed Stimulus (X × D)", y = "Mean Confidence Rating",
            title = "Confidence Ratings by Accuracy") +
       theme_classic(base_size = 12) +

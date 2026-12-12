@@ -1,0 +1,592 @@
+---
+title: "saneity plots and analyses"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+pacman::p_load(cmdstanr, tidyverse,posterior, bayesplot, tidybayes,
+               brms, patchwork, cowplot,ggpubr,flextable, lmerTest)
+
+
+source(here::here("Sequential sampling", "utility.R"))
+
+```
+
+## Extracting the data:
+
+```{r, warning=F, message=F}
+df = load_data()
+
+dd = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main", scale == "conf") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) 
+
+
+exclusions_correct = dd %>% group_by(ID) %>% summarize(n = sum(Correct)/n()) %>% filter(n < 0.60)
+
+exclusions_ntrials = dd %>% 
+    mutate(conf_wait = interval - RT - 0.05) %>% 
+  select(interTrial.interval, interval,coherence,X,Correct,Y,RT,Confidence,ID,conf_wait) %>% 
+  
+    mutate(
+    no_response = is.na(Correct) |
+                  is.na(Confidence) |
+                  is.na(RT) |
+                  RT < 0.150 |
+      conf_wait < 0) %>% 
+  group_by(ID) %>%
+  summarize(noresp_rate = mean(no_response)) %>%
+  filter(noresp_rate > 0.3)
+
+n_excluded_correctness = length(unique(exclusions_correct$ID))
+n_excluded_trials = length(unique(exclusions_ntrials$ID))
+
+n_excluded = length(unique(c(exclusions_correct$ID, exclusions_ntrials$ID)))
+
+dd = dd %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% drop_na()
+
+
+```
+
+
+
+# What needs to be checked.
+
+
+Did the staircasing of dotlife work?
+
+```{r, fig.width=10,fig.height=7}
+
+
+df%>% filter(Trialtype == "SC dotlife") %>% filter(!ID %in% exclusions_correct$ID)%>% 
+  ggplot(aes(x = dotlife, y = ACC))+
+  geom_point(position = position_jitter(height = 0.2))+facet_wrap(~ID)
+
+```
+
+
+did the staircasing of coherence work?
+
+
+```{r, fig.width=10,fig.height=7}
+df %>% filter(!ID %in% exclusions_correct$ID) %>% 
+  filter(Trialtype == "SC coherence") %>% mutate(X = coherence*D) %>% 
+  ggplot(aes(x = X, y = Y))+geom_jitter()+geom_smooth()+facet_wrap(~ID)
+
+summary(glmer(ACC~coherence+(coherence|ID), family = binomial(link = "logit"),
+              data = df%>% filter(!ID %in% exclusions_correct$ID)%>% 
+                filter(Trialtype == "SC coherence") %>% 
+                mutate(X = coherence*D, 
+                       ID = as.factor(ID))))
+
+summary(lmer(log(RT)~coherence+(coherence|ID),
+              data = df%>% filter(!ID %in% exclusions_correct$ID)%>% 
+               filter(Trialtype == "SC coherence") %>% 
+               mutate(ID = as.factor(ID))))
+
+```
+
+
+did the calibration generally work for the main task i.e. [0.51, 0.6, 0.7, 0.8, 0.99] accuracy
+
+```{r}
+dq = dd %>%
+  group_by(ID) %>%
+  # filter(n_distinct(coherence) == 5) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup()
+
+
+dq %>% filter(n_distinct(coh) == 5) %>%group_by(ID, coh) %>% summarize(mean = mean(ACC)) %>% ggplot(aes(x = coh, y = mean))+geom_boxplot()+ geom_jitter()
+
+
+
+m1 = glmer(ACC~coh+(coh|ID), family = binomial(link = "logit"),
+              data = dq)
+
+
+summary(m1)
+
+library(emmeans)
+
+emm <- as.data.frame(emmeans(
+  m1,
+  ~ coh,
+  type = "response"
+))
+
+
+ggplot(emm, aes(x = coh, y = prob)) +
+  geom_point() +
+  geom_errorbar(
+    aes(ymin = asymp.LCL, ymax = asymp.UCL),
+    width = 0.1
+  ) +
+  ylim(0, 1)
+
+```
+
+
+
+Does coherence X accuracy predict confidence but not visability (visability should only be coherence  not accuracy).
+
+
+```{r}
+df_all = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) 
+
+
+dd_all = df_all %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% drop_na()
+
+dd_all %>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(ACC = as.factor(ACC)) %>% 
+  group_by(ACC,scale, coh) %>% 
+  summarize(mean = mean(Confidence),
+            se = sd(Confidence)/sqrt(n()))%>% 
+  ggplot(aes(x = coh, y = mean, col = ACC))+geom_pointrange(aes(ymin = mean-2*se, ymax = mean+2*se))+facet_wrap(~scale)
+
+library(glmmTMB)
+
+m2 = glmmTMB(Confidence~coherence*ACC*scale+(scale*ACC*coherence|ID),family = ordbeta,
+              data = dd_all %>%  mutate(ACC = as.factor(ACC), scale = as.factor(scale)) %>% 
+               group_by(ID) %>% mutate(coherence = scale(coherence)[,1]))
+
+
+summary(m2)
+
+scale_params <- dd_all %>%
+  group_by(ID) %>%
+  summarise(
+    mean_coh = mean(coherence),
+    sd_coh = sd(coherence),
+    .groups = "drop"
+  ) %>%
+  summarise(
+    mean_coh = mean(mean_coh),
+    sd_coh = mean(sd_coh)
+  )
+
+
+newdat <- expand.grid(
+  coherence = seq(-1, 4, by = 0.05),
+  ACC = levels(factor(dd_all$ACC)),
+  scale = levels(factor(dd_all$scale))
+)
+
+pred <- predict(
+  m2,
+  newdata = newdat,
+  type = "response",
+  re.form = NA
+)
+
+newdat$pred <- pred
+
+ggplot(newdat, aes(x = coherence, y = pred, colour = ACC)) +
+  geom_line() +
+  facet_wrap(~scale) +
+  ylim(0, 1)
+
+```
+
+do people take longer when the trial is harder?
+
+```{r}
+df_all = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) 
+
+
+dd_all = df_all %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% drop_na()
+
+dd_all %>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(ACC = as.factor(ACC)) %>% 
+  group_by(scale, coh) %>% 
+  summarize(mean = mean(RT,na.rm = T),
+            se = sd(RT,na.rm = T)/sqrt(n()))%>% 
+  ggplot(aes(x = coh, y = mean, col = scale))+geom_pointrange(aes(ymin = mean-2*se, ymax = mean+2*se))
+
+library(glmmTMB)
+
+m2 = lmer(log(RT)~coherence+(coherence|ID),
+              data = dd_all)
+
+
+summary(m2)
+
+
+newdat <- expand.grid(
+  coherence = seq(0, 1, by = 0.05)
+)
+
+pred <- predict(
+  m2,
+  newdata = newdat,
+  type = "response",
+  re.form = NA
+)
+
+newdat$pred <- pred
+
+
+ggplot(newdat, aes(x = coherence, y = pred)) +
+  geom_line()
+
+```
+
+
+do people take longer for the confidence rating when they took less time for the first order? Conditional on the forced waiting time.
+
+
+```{r}
+df_all = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) %>% filter(RTrating != "None") %>% mutate(RTrating = as.numeric(RTrating))
+
+
+dd_all = df_all %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% drop_na() %>% 
+  mutate(conf_wait = interval - RT - 0.05) %>% 
+  filter(conf_wait > 0)
+
+
+
+dd_all %>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(interval = cut(interval,5)) %>% 
+  group_by(coh,interval) %>% 
+  summarize(RT = mean(RT,na.rm = T),
+            se = sd(RT,na.rm = T)/sqrt(n()),
+            n = n())%>% 
+  ggplot(aes(x = interval, y = RT, col = coh))+geom_pointrange(aes(ymin = RT-2*se, ymax = RT+2*se), position = position_dodge(width = 0.2))
+
+dd_all %>% group_by(ID) %>% summarize(test = cor.test(interval,RT)$estimate) %>% ggplot(aes(x = ID, y = test))+geom_point()
+
+```
+
+PDW → conf_RT: if people are actually doing evaluative work during the forced wait, we would expect confidence RT to shorten as PDW increases. they've already decided by the time the scale appears. A flat or positive relationship would argue people aren't using the wait time for evaluation, which is itself an important sanity/interpretive check for H1.
+
+
+```{r}
+df_all = df %>% 
+  mutate(subject = as.numeric(as.factor(subject))) %>% 
+  filter(Trialtype == "Main") %>% 
+    filter(
+  abs(X) < case_when(
+    ID == "RDM_reportz_sub001.csv" ~ 0.6,
+    ID == "RDM_reportz_sub010.csv" ~ 0.4,
+    TRUE ~ Inf
+  )) %>% 
+  group_by(ID,subject) %>% 
+  mutate(
+    trial_n = 1:n(), n_trials = n()
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    across(-c("ID","subject"),
+      ~ ifelse(
+        ID == "RDM_reportz_sub030.csv" & trial_n > (n_trials - 36),
+        NA,
+        .
+      )
+    )
+  ) %>% filter(RTrating != "None") %>% mutate(RTrating = as.numeric(RTrating))
+
+
+dd_all = df_all %>% filter(!ID %in% c(exclusions_correct$ID, exclusions_ntrials$ID)) %>% 
+  # drop_na() %>% 
+  mutate(conf_wait = interval - RT - 0.05) %>% 
+  filter(conf_wait > 0)
+
+
+
+dd_all %>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(interval = cut(interval,5)) %>% 
+  group_by(coh,interval) %>% 
+  summarize(conf_RT = mean(RTrating,na.rm = T),
+            se = sd(RTrating,na.rm = T)/sqrt(n()),
+            n = n())%>% 
+  ggplot(aes(x = interval, y = conf_RT, col = coh))+geom_pointrange(aes(ymin = conf_RT-2*se, ymax = conf_RT+2*se), position = position_dodge(width = 0.2))
+
+
+library(glmmTMB)
+
+m2 = lmer(log(RTrating)~interval+(interval|ID),
+              data = dd_all)
+
+m3 <- lmer(log(RTrating) ~ interval + RT + (interval+RT | ID), data = dd_all)
+summary(m3)
+
+summary(m2)
+
+
+newdat <- expand.grid(
+  interval = seq(0, 5, by = 0.1)
+)
+
+pred <- predict(
+  m2,
+  newdata = newdat,
+  type = "response",
+  re.form = NA
+)
+
+newdat$pred <- pred
+
+
+ggplot(newdat, aes(x = interval, y = pred)) +
+  geom_line()
+
+```
+
+
+
+```{r}
+dd_all  %>% filter(scale == "conf")%>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(interval = cut(interval,5)) %>% 
+  group_by(coh,interval,ACC) %>% 
+  summarize(Confidence_mean = mean(Confidence,na.rm = T),
+            se = sd(Confidence,na.rm = T)/sqrt(n()),
+            n = n())%>% 
+  ggplot(aes(x = interval, y = Confidence_mean, col = as.factor(ACC)))+geom_pointrange(aes(ymin = Confidence_mean-2*se, ymax = Confidence_mean+2*se),
+                                                                                       position = position_dodge(width = 0.2))+
+  facet_wrap(~coh)
+
+
+
+
+m2 = glmmTMB(Confidence~coherence*ACC*interval+(interval * ACC*coherence|ID),family = ordbeta,
+              data = dd_all %>% filter(scale == "conf") %>%  mutate(ACC = as.factor(ACC), coherence = scale(coherence)[,1]))
+
+
+summary(m2)
+
+
+newdat <- expand.grid(
+  interval = seq(2, 5, by = 1),
+  ACC = as.factor(c(0,1)),
+  coherence = seq(0,1,by = 0.1)
+)
+
+pred <- predict(
+  m2,
+  newdata = newdat,
+  type = "response",
+  re.form = NA
+)
+
+newdat$pred <- pred
+
+
+ggplot(newdat, aes(x = coherence, y = pred, col = interaction(ACC,interval))) +
+  geom_line()
+```
+
+
+```{r}
+dd_all %>%
+  group_by(ID) %>%
+  mutate(
+    coh = dense_rank(desc(coherence)),
+    coh = factor(
+      coh,
+      levels = 1:5,
+      labels = c(
+        "Highest",
+        "Next Highest",
+        "Middle",
+        "Next Lowest",
+        "Lowest"
+      )
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(RT = cut(RT,5)) %>% 
+  group_by(coh,RT,ACC) %>% 
+  summarize(Confidence_mean = mean(Confidence,na.rm = T),
+            se = sd(Confidence,na.rm = T)/sqrt(n()),
+            n = n())%>% 
+  ggplot(aes(x = RT, y = Confidence_mean, col = as.factor(ACC)))+geom_pointrange(aes(ymin = Confidence_mean-2*se, ymax = Confidence_mean+2*se), position = position_dodge(width = 0.2))+
+  facet_wrap(~coh)
+
+
+
+
+```
+
+
+
