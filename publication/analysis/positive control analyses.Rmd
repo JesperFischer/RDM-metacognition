@@ -1,0 +1,605 @@
+---
+title: "positive control analyses"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+pacman::p_load(cmdstanr, tidyverse,posterior, bayesplot, tidybayes,
+               brms, patchwork, cowplot,ggpubr,flextable)
+
+pacman::p_load(tidyverse, cmdstanr, posterior, patchwork, HDInterval, logspline)
+source(here::here("publication", "analysis", "R", "data.R"))
+
+data_dir = here::here("Sequential sampling", "Data")
+out_dir = here::here("publication", "analysis", "results", "positive_controls")
+stan_dir = here::here("publication", "analysis", "stan")
+fit_dir = here::here("publication", "analysis", "fits", "positive_controls")
+
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(fit_dir, recursive = TRUE, showWarnings = FALSE)
+
+target_acc = c(0.51, 0.60, 0.70, 0.80, 0.99)   # accVals in RDM_mrr.py
+min_rt = 0.150
+
+# the three hierarchical models (full random-effects structure, non-centred, LKJ(2) on the correlations)
+mod_logit = cmdstan_model(file.path(stan_dir, "hier_bernoulli_logit.stan"))
+mod_normal = cmdstan_model(file.path(stan_dir, "hier_normal.stan"))
+mod_ordbeta = cmdstan_model(file.path(stan_dir, "hier_ordbeta.stan"))
+
+# text for the write-ups: row i of an estimates table -> "β = ..., 95% HDI [...], P(β > 0) = ..., BF10 = ..."
+# (the posterior probability is given in the direction of the estimate)
+fmt_effect = function(tab, i = 1, digits = 2) {
+  r = tab[i, ]
+  prob = if (r$mean > 0) r$p_positive else 1 - r$p_positive
+  prob = if (prob > 0.999) "> 0.999" else sprintf("= %.3f", prob)
+  prob = paste(if (r$mean > 0) "P(β > 0)" else "P(β < 0)", prob)
+  bf = if (r$bf10 > 1000) "BF10 > 1000" else if (r$bf10 < 1/1000) "BF10 < 1/1000" else
+    sprintf(if (r$bf10 >= 1) "BF10 = %.2f" else "BF10 = %.3f", r$bf10)
+  sprintf(paste0("β = %.", digits, "f, 95%% HDI [%.", digits, "f, %.", digits, "f], %s, %s"),
+          r$mean, r$hdi_lower, r$hdi_upper, prob, bf)
+}
+```
+
+## Extracting the data:
+```{r}
+df = load_data(data_dir, trialtypes = c("Main", "SC coherence"))
+prep = prepare_model_data(df, min_rt = min_rt)
+included = prep$exclusions$ID[!prep$exclusions$excluded]
+```
+
+
+# data wrangling
+```{r}
+# the coherence level the subjects had for the main task and then ordered for what accuracy they should ideally be:
+coh_levels = df %>%
+  filter(Trialtype == "Main", !is.na(coherence)) %>%
+  mutate(abs_coh = round(coherence, 6)) %>%
+  distinct(ID, abs_coh) %>%
+  group_by(ID) %>%
+  arrange(abs_coh, .by_group = TRUE) %>%
+  mutate(n_levels = n(), level = row_number()) %>%
+  ungroup() %>%
+  mutate(target = ifelse(n_levels == length(target_acc), target_acc[level], NA))
+
+# merge the above with the trial-by-trial data
+main = prep$trials %>%
+  filter(ID %in% included) %>%
+  mutate(abs_coh = round(coherence, 6)) %>%
+  left_join(coh_levels, by = c("ID", "abs_coh")) %>%
+  filter(!is.na(target)) %>%
+  group_by(ID) %>%
+  mutate(coh_z = (coherence - mean(coherence)) / sd(coherence)) %>%   # coherence z-scored within participant
+  ungroup() %>%
+  mutate(target_f = factor(target, levels = target_acc),
+         level_c = level - 3,                            # -2 ... 2, centred on the 0.70 level
+         acc_c = Correct - 0.5,                          # -0.5 incorrect, 0.5 correct
+         scale_c = ifelse(scale == "conf", 0.5, -0.5),   # 0.5 confidence, -0.5 visibility
+         interval_c = interval - 3.5,                    # centred on the middle of U(2, 5)
+         Accuracy = factor(Correct, levels = c(0, 1), labels = c("Incorrect", "Correct")))
+
+
+# all valid choices:
+choices = main %>% filter(!no_decision, !fast_rt)
+
+# all valid choices and ratings
+ratings = main %>% filter(!no_response)
+
+# just confidence ratings
+conf = ratings %>% filter(scale == "conf")
+
+# coherence staircase trials (QUEST+), coherence z-scored over all staircase trials
+sc = df %>%
+  filter(Trialtype == "SC coherence", ID %in% included, !no_decision, RT >= min_rt) %>%
+  mutate(log_RT = log(RT))
+
+coh_mean = mean(sc$coherence)
+coh_sd = sd(sc$coherence)
+
+sc = sc %>% mutate(coherence_z = (coherence - coh_mean) / coh_sd)
+```
+
+All effects below are summarised as posterior mean, 95% HDI, P(β > 0) and BF10. BF10 is the
+Savage-Dickey ratio for the group-level effect: prior density at 0 divided by the posterior density at 0 (logspline)
+
+
+# 1. analysis of coherence staircase.
+
+Accuracy should increase and RT decrease with coherence in the inital staircasing
+
+```{r}
+# accuracy ~ coherence
+X = model.matrix(~ 1 + coherence_z, data = sc)
+
+standata = list(N = nrow(X),
+                S = length(unique(sc$ID)),
+                K = ncol(X),
+                subj = as.integer(factor(sc$ID)),
+                X = X,
+                y = as.integer(sc$Correct),
+                prior_mu_mean = c(1, 0), 
+                prior_mu_sd = c(2.5, 2.5), 
+                prior_tau_sd = c(1, 1))
+
+m1 = file.path(fit_dir, "staircase_accuracy.rds")
+if (file.exists(m1)) {
+  fit_sc_acc = readRDS(m1)
+} else {
+  fit_sc_acc = mod_logit$sample(data = standata, 
+                                chains = 4, 
+                                parallel_chains = 4,
+                                iter_warmup = 1000, 
+                                iter_sampling = 1000,
+                                adapt_delta = 0.95, 
+                                max_treedepth = 12, 
+                                init = 0, 
+                                refresh = 100)
+  fit_sc_acc$save_object(m1)
+}
+
+fit_sc_acc$summary(c("mu", "tau"))
+fit_sc_acc$diagnostic_summary()
+
+mu = unclass(fit_sc_acc$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+slope = mu[, "coherence_z"]
+est_sc_acc = tibble(effect = "accuracy ~ coherence_z",
+                    mean = mean(slope),
+                    hdi_lower = HDInterval::hdi(slope)[1], hdi_upper = HDInterval::hdi(slope)[2],
+                    p_positive = mean(slope > 0),
+                    bf10 = dnorm(0, 0, 2.5) / dlogspline(0, logspline(slope)))
+est_sc_acc
+```
+
+```{r}
+# log RT ~ coherence
+X = model.matrix(~ 1 + coherence_z, sc)
+
+standata = list(N = nrow(X), S = n_distinct(sc$ID), 
+                K = ncol(X),
+                subj = as.integer(factor(sc$ID)),
+                X = X, 
+                y = sc$log_RT,
+                prior_mu_mean = c(log(0.8), 0), 
+                prior_mu_sd = c(1, 0.5), 
+                prior_tau_sd = c(0.5, 0.5))
+
+m2 = file.path(fit_dir, "staircase_rt.rds")
+if (file.exists(m2)) {
+  fit_sc_rt = readRDS(m2)
+} else {
+  fit_sc_rt = mod_normal$sample(data = standata, 
+                                chains = 4, 
+                                parallel_chains = 4,
+                                iter_warmup = 1000, 
+                                iter_sampling = 1000,
+                                adapt_delta = 0.95, 
+                                max_treedepth = 12, 
+                                init = 0, 
+                                refresh = 100)
+  fit_sc_rt$save_object(m2)
+}
+fit_sc_rt$summary(c("mu", "tau"))
+fit_sc_rt$diagnostic_summary()
+
+mu = unclass(fit_sc_rt$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+slope = mu[, "coherence_z"]
+est_sc_rt = tibble(effect = "log RT ~ coherence_z",
+                   mean = mean(slope),
+                   hdi_lower = HDInterval::hdi(slope)[1], hdi_upper = HDInterval::hdi(slope)[2],
+                   p_positive = mean(slope > 0),
+                   bf10 = dnorm(0, 0, 0.5) / dlogspline(0, logspline(slope)))
+est_sc_rt
+```
+
+**Write-up:** A Bayesian mixed effects logistic regression on the staircase trials showed that the
+log odds of responding correctly increased with stimulus coherence (`r fmt_effect(est_sc_acc)`;
+per SD of coherence, SD = `r sprintf("%.3f", coh_sd)`). Additionally, as coherence increased,
+response times decreased (mixed effects linear regression on log RT, `r fmt_effect(est_sc_rt, digits = 3)`).
+
+## plot of data
+
+```{r}
+sc_bins = sc %>%
+  group_by(ID) %>%
+  mutate(coh_bin = ntile(coherence, 5)) %>%   # within-participant quintiles of staircase coherence
+  ungroup()
+
+p_sc_acc = sc_bins %>%
+  group_by(ID, coh_bin) %>% summarize(v = mean(Correct), .groups = "drop") %>%
+  group_by(coh_bin) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = coh_bin, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se)) +
+  geom_pointrange() + geom_line() +
+  labs(x = "Coherence quintile (staircase)", y = "Accuracy") +
+  theme_classic(base_size = 12)
+
+p_sc_rt = sc_bins %>%
+  group_by(ID, coh_bin) %>% summarize(v = mean(RT), .groups = "drop") %>%
+  group_by(coh_bin) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = coh_bin, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se)) +
+  geom_pointrange() + geom_line() +
+  labs(x = "Coherence quintile (staircase)", y = "Decision RT (s)") +
+  theme_classic(base_size = 12)
+
+p_sc_acc | p_sc_rt
+```
+
+# 2. targeted accuracies in the main task (did we get where we wanted?)
+
+The 5 coherence levels should give increasing accuracies, close to the targets (0.51, 0.60, 0.70, 0.80, 0.99).
+
+```{r}
+# one coefficient per level -> accuracy at each level
+X = model.matrix(~ 0 + target_f, choices)
+
+standata = list(N = nrow(X), 
+                S = n_distinct(choices$ID), 
+                K = ncol(X),
+                subj = as.integer(factor(choices$ID)),
+                X = X, 
+                y = as.integer(choices$Correct),
+                prior_mu_mean = rep(0, 5), 
+                prior_mu_sd = rep(2.5, 5), 
+                prior_tau_sd = rep(1, 5))
+
+m3 = file.path(fit_dir, "target_levels.rds")
+if (file.exists(m3)) {
+  fit_levels = readRDS(m3)
+} else {
+  fit_levels = mod_logit$sample(data = standata, chains = 4, parallel_chains = 4,
+                                iter_warmup = 1000, iter_sampling = 1000,
+                                adapt_delta = 0.95, max_treedepth = 12, init = 0, refresh = 100)
+  fit_levels$save_object(m3)
+}
+fit_levels$summary(c("mu", "tau"))
+fit_levels$diagnostic_summary()
+
+mu = unclass(fit_levels$draws("mu", format = "matrix"))     # draws x 5 levels (log-odds)
+tau = unclass(fit_levels$draws("tau", format = "matrix"))   # draws x 5 (between-participant SDs)
+L = unclass(fit_levels$draws("L", format = "matrix"))       # draws x 25 (Cholesky factor of the correlations, column-major)
+
+# accuracy of the average participant: the group-mean log-odds through the logistic function
+p_typical = plogis(mu)
+
+# accuracy averaged over the population of participants: for each posterior draw, simulate
+# 200 new participants (b_new = mu + diag(tau) L z) and average their accuracies
+set.seed(123)
+n_sim = 1000
+p_population = t(sapply(1:nrow(mu), function(d) {
+  b_new = mu[d, ] + diag(tau[d, ]) %*% matrix(L[d, ], 5, 5) %*% matrix(rnorm(5 * n_sim), 5, n_sim)
+  rowMeans(plogis(b_new))
+}))
+
+acc_levels = bind_rows(
+  tibble(target = target_acc, which = "typical participant", mean = colMeans(p_typical),
+         hdi_lower = apply(p_typical, 2, function(x) HDInterval::hdi(x)[1]),
+         hdi_upper = apply(p_typical, 2, function(x) HDInterval::hdi(x)[2])),
+  tibble(target = target_acc, which = "population", mean = colMeans(p_population),
+         hdi_lower = apply(p_population, 2, function(x) HDInterval::hdi(x)[1]),
+         hdi_upper = apply(p_population, 2, function(x) HDInterval::hdi(x)[2])))
+
+obs_levels = choices %>%
+  group_by(ID, target) %>% summarize(acc = mean(Correct), .groups = "drop") %>%
+  group_by(target) %>% summarize(observed_mean = mean(acc), observed_sd = sd(acc), .groups = "drop")
+
+acc_levels %>% left_join(obs_levels, by = "target")
+```
+
+# plot
+
+```{r}
+# observed accuracy per participant and level
+obs_id = choices %>%
+  group_by(ID, target) %>%
+  summarize(acc = mean(Correct), .groups = "drop")
+
+# observed group mean (± 2 SE across participants) and the two model predictions (95% HDI)
+plot_levels = bind_rows(
+  obs_id %>%
+    group_by(target) %>%
+    summarize(mean = mean(acc),
+              lower = mean(acc) - 2 * sd(acc) / sqrt(n()),
+              upper = mean(acc) + 2 * sd(acc) / sqrt(n())) %>%
+    mutate(which = "observed (mean ± 2 SE)"),
+  acc_levels %>%
+    transmute(target, mean, lower = hdi_lower, upper = hdi_upper,
+              which = paste0("model: ", which, " (95% HDI)"))) %>%
+  mutate(which = factor(which, levels = c("observed (mean ± 2 SE)",
+                                          "model: typical participant (95% HDI)",
+                                          "model: population (95% HDI)")))
+
+ggplot() +
+  geom_abline(linetype = 2, colour = "grey50") +                       # accuracy = target
+  geom_line(data = obs_id, aes(x = target, y = acc, group = ID), colour = "grey80") +
+  geom_point(data = obs_id, aes(x = target, y = acc), colour = "grey70", size = 0.8) +
+  geom_pointrange(data = plot_levels,
+                  aes(x = target, y = mean, ymin = lower, ymax = upper, colour = which),
+                  position = position_dodge(width = 0.04)) +
+  scale_colour_manual(values = c("black", "#D55E00", "#0072B2")) +
+  scale_x_continuous(breaks = target_acc) +
+  labs(x = "Targeted accuracy", y = "Accuracy", colour = NULL,
+       subtitle = "Grey: participants; dashed: accuracy = target") +
+  theme_classic(base_size = 12)
+```
+## does accuracy increase with the individual coherence level.
+
+```{r}
+# accuracy ~ level
+X = model.matrix(~ 1 + level_c, choices)
+
+standata = list(N = nrow(X), 
+                S = n_distinct(choices$ID),
+                K = ncol(X),
+                subj = as.integer(factor(choices$ID)),
+                X = X, 
+                y = as.integer(choices$Correct),
+                prior_mu_mean = c(0, 0), prior_mu_sd = c(2.5, 2.5), prior_tau_sd = c(1, 1))
+
+m4 = file.path(fit_dir, "target_slope.rds")
+if (file.exists(m4)) {
+  fit_slope = readRDS(m4)
+} else {
+  fit_slope = mod_logit$sample(data = standata, 
+                               chains = 4, 
+                               parallel_chains = 4,
+                               iter_warmup = 1000, 
+                               iter_sampling = 1000,
+                               adapt_delta = 0.95, 
+                               max_treedepth = 12, 
+                               init = 0, 
+                               refresh = 100)
+  fit_slope$save_object(m4)
+}
+fit_slope$summary(c("mu", "tau"))
+fit_slope$diagnostic_summary()
+
+mu = unclass(fit_slope$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+slope = mu[, "level_c"]
+est_slope = tibble(effect = "accuracy ~ level (log-odds per level)",
+                   mean = mean(slope),
+                   hdi_lower = HDInterval::hdi(slope)[1], hdi_upper = HDInterval::hdi(slope)[2],
+                   p_positive = mean(slope > 0),
+                   bf10 = dnorm(0, 0, 2.5) / dlogspline(0, logspline(slope)))
+est_slope
+
+# population accuracies per level, as text for the write-up
+pop = acc_levels %>% filter(which == "population")
+pop_text = paste0(sprintf("%.2f [%.2f, %.2f]", pop$mean, pop$hdi_lower, pop$hdi_upper), collapse = ", ")
+```
+
+**Write-up:** In the main task, accuracy increased with the participant-specific coherence level
+(Bayesian mixed effects logistic regression, `r fmt_effect(est_slope)`; log odds per level). The
+model-estimated population accuracies (mean [95% HDI]) at the five coherence levels were
+`r pop_text`, for targeted accuracies of 0.51, 0.60, 0.70, 0.80 and 0.99, respectively.
+
+
+# 3. confidence tracks accuracy
+
+Confidence should be higher for correct than incorrect choices, and show the folded-X: the
+coherence slope is larger for correct than for incorrect choices.
+
+```{r}
+# ordered beta, confidence blocks; precision and cutpoints per participant
+X = model.matrix(~ 1 + coh_z * acc_c, conf)
+
+standata = list(N = nrow(X), 
+                S = n_distinct(conf$ID), 
+                K = ncol(X),
+                subj = as.integer(factor(conf$ID)),
+                G = n_distinct(conf$ID), 
+                grp = as.integer(factor(conf$ID)),
+                X = X, 
+                y = conf$Confidence,
+                prior_mu_mean = rep(0, 4), 
+                prior_mu_sd = c(1.5, 1, 1, 1), 
+                prior_tau_sd = rep(1, 4))
+
+m5 = file.path(fit_dir, "confidence.rds")
+if (file.exists(m5)) {
+  fit_conf = readRDS(m5)
+} else {
+  fit_conf = mod_ordbeta$sample(data = standata, 
+                                chains = 4, 
+                                parallel_chains = 4,
+                                iter_warmup = 1000, 
+                                iter_sampling = 1000,
+                                adapt_delta = 0.95, 
+                                max_treedepth = 12, 
+                                init = 0, 
+                                refresh = 100)
+  fit_conf$save_object(m5)
+}
+fit_conf$summary(c("mu", "tau"))
+fit_conf$diagnostic_summary()
+
+mu = unclass(fit_conf$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+effects = list(
+  "accuracy (correct - incorrect)" =
+    list(draws = mu[, "acc_c"], prior_sd = 1),
+  "coherence x accuracy (slope correct - slope incorrect)" =
+    list(draws = mu[, "coh_z:acc_c"], prior_sd = 1),
+  "coherence slope, correct" =
+    list(draws = mu[, "coh_z"] + 0.5 * mu[, "coh_z:acc_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
+  "coherence slope, incorrect" =
+    list(draws = mu[, "coh_z"] - 0.5 * mu[, "coh_z:acc_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)))
+
+est_conf = imap_dfr(effects, ~ tibble(effect = .y,
+                                      mean = mean(.x$draws),
+                                      hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                      p_positive = mean(.x$draws > 0),
+                                      bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_conf
+```
+
+**Write-up:** A Bayesian mixed effects ordered beta regression showed that confidence was higher
+for correct than for incorrect choices (`r fmt_effect(est_conf, 1)`; logit scale, at the
+participant's mean coherence). The effect of coherence on confidence differed between correct and
+incorrect choices (coherence × accuracy, `r fmt_effect(est_conf, 2)`): for correct choices,
+confidence increased with coherence (`r fmt_effect(est_conf, 3)`), whereas for incorrect choices the
+effect of coherence was `r fmt_effect(est_conf, 4)` (logit scale per SD of coherence).
+
+# 4. confidence vs. visibility
+
+Both ratings should increase with coherence, but accuracy should affect confidence more than
+visibility (accuracy x scale interaction > 0).
+
+```{r}
+# joint ordered beta of both scales; precision and cutpoints per participant x scale
+X = model.matrix(~ 1 + coh_z * acc_c * scale_c, ratings)
+grp = interaction(ratings$ID, ratings$scale, drop = TRUE)
+
+standata = list(N = nrow(X), 
+                S = n_distinct(ratings$ID),
+                K = ncol(X),
+                subj = as.integer(factor(ratings$ID)),
+                G = nlevels(grp),
+                grp = as.integer(grp),
+                X = X, 
+                y = ratings$Confidence,
+                prior_mu_mean = rep(0, 8), 
+                prior_mu_sd = c(1.5, rep(1, 7)), 
+                prior_tau_sd = rep(1, 8))
+
+m6 = file.path(fit_dir, "ratings.rds")
+if (file.exists(m6)) {
+  fit_ratings = readRDS(m6)
+} else {
+  fit_ratings = mod_ordbeta$sample(data = standata, chains = 4, parallel_chains = 4,
+                                   iter_warmup = 1000, iter_sampling = 1000,
+                                   adapt_delta = 0.95, max_treedepth = 12, init = 0, refresh = 100)
+  fit_ratings$save_object(m6)
+}
+fit_ratings$summary(c("mu", "tau"))
+fit_ratings$diagnostic_summary()
+
+mu = unclass(fit_ratings$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+# scale_c = 0.5 for confidence, -0.5 for visibility
+effects = list(
+  "accuracy x scale (accuracy effect, confidence - visibility)" =
+    list(draws = mu[, "acc_c:scale_c"], prior_sd = 1),
+  "accuracy effect, confidence" =
+    list(draws = mu[, "acc_c"] + 0.5 * mu[, "acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
+  "accuracy effect, visibility" =
+    list(draws = mu[, "acc_c"] - 0.5 * mu[, "acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
+  "coherence effect, confidence" =
+    list(draws = mu[, "coh_z"] + 0.5 * mu[, "coh_z:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
+  "coherence effect, visibility" =
+    list(draws = mu[, "coh_z"] - 0.5 * mu[, "coh_z:scale_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)))
+
+est_ratings = imap_dfr(effects, ~ tibble(effect = .y,
+                                         mean = mean(.x$draws),
+                                         hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                         p_positive = mean(.x$draws > 0),
+                                         bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_ratings
+```
+
+**Write-up:** In a joint Bayesian mixed effects ordered beta regression of confidence and
+visibility ratings, the effect of choice accuracy was larger on confidence than on visibility
+ratings (accuracy × scale interaction, `r fmt_effect(est_ratings, 1)`). Correct choices were
+followed by higher confidence ratings (`r fmt_effect(est_ratings, 2)`), whereas the effect of
+accuracy on visibility ratings was `r fmt_effect(est_ratings, 3)`. Both confidence
+(`r fmt_effect(est_ratings, 4)`) and visibility ratings (`r fmt_effect(est_ratings, 5)`) increased
+with coherence (logit scale; accuracy effects at the participant's mean coherence, coherence
+effects per SD of coherence, averaged over accuracy).
+
+```{r}
+ratings %>%
+  mutate(scale = factor(scale, levels = c("conf", "control"), labels = c("Confidence", "Visibility"))) %>%
+  group_by(ID, scale, target, Accuracy) %>% summarize(v = mean(Confidence), .groups = "drop") %>%
+  group_by(scale, target, Accuracy) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = target, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se, col = Accuracy)) +
+  geom_pointrange(position = position_dodge(width = 0.02)) +
+  geom_line(position = position_dodge(width = 0.02)) +
+  facet_wrap(~scale) +
+  scale_color_manual(values = c(Incorrect = "darkred", Correct = "darkgreen")) +
+  scale_x_continuous(breaks = target_acc) +
+  labs(x = "Targeted accuracy", y = "Rating") +
+  theme_classic(base_size = 12)
+```
+
+# 5. confidence RT and the post-decisional window
+
+The scale appears interval - RT - 0.05 s after the decision (conf_wait). If participants use the
+wait to evaluate their choice, confidence RTs should be shorter after longer waits. With decision RT
+in the model, the interval coefficient is the effect of one more second of waiting. Trials where
+the decision came too late for any wait (conf_wait <= 0) are left out.
+
+```{r}
+conf_rt = conf %>%
+  filter(conf_wait > 0, !is.na(RTrating), RTrating > 0) %>%
+  mutate(log_RTrating = log(RTrating),
+         rt_c = RT - mean(RT))
+
+X = model.matrix(~ 1 + interval_c + rt_c, conf_rt)
+
+standata = list(N = nrow(X), 
+                S = n_distinct(conf_rt$ID), 
+                K = ncol(X),
+                subj = as.integer(factor(conf_rt$ID)),
+                X = X, 
+                y = conf_rt$log_RTrating,
+                prior_mu_mean = c(0, 0, 0), 
+                prior_mu_sd = c(1, 0.5, 0.5), 
+                prior_tau_sd = c(0.5, 0.5, 0.5))
+
+m7 = file.path(fit_dir, "conf_rt.rds")
+if (file.exists(m7)) {
+  fit_conf_rt = readRDS(m7)
+} else {
+  fit_conf_rt = mod_normal$sample(data = standata, 
+                                  chains = 4, 
+                                  parallel_chains = 4,
+                                  iter_warmup = 1000, 
+                                  iter_sampling = 1000,
+                                  adapt_delta = 0.95, 
+                                  max_treedepth = 12, 
+                                  init = 0, 
+                                  refresh = 100)
+  fit_conf_rt$save_object(m7)
+}
+fit_conf_rt$summary(c("mu", "tau"))
+fit_conf_rt$diagnostic_summary()
+
+mu = unclass(fit_conf_rt$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+effects = list(
+  "interval (log confidence RT per second of waiting)" = list(draws = mu[, "interval_c"], prior_sd = 0.5),
+  "decision RT (log confidence RT per second of decision RT)" = list(draws = mu[, "rt_c"], prior_sd = 0.5))
+
+est_conf_rt = imap_dfr(effects, ~ tibble(effect = .y,
+                                         mean = mean(.x$draws),
+                                         hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                         p_positive = mean(.x$draws > 0),
+                                         bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_conf_rt
+```
+
+**Write-up:** A Bayesian mixed effects linear regression on log confidence RTs showed that
+confidence ratings were given faster the longer participants had waited after their decision
+(`r fmt_effect(est_conf_rt, 1, digits = 3)`; log RT per second of waiting), controlling for decision
+RT (`r fmt_effect(est_conf_rt, 2, digits = 3)`).
+
+```{r}
+interval_bins = seq(2, 5, by = 0.5)
+
+conf_rt %>%
+  mutate(interval_mid = interval_bins[as.integer(cut(interval, interval_bins, include.lowest = TRUE))] + 0.25) %>%
+  group_by(ID, interval_mid) %>% summarize(v = mean(RTrating), .groups = "drop") %>%
+  group_by(interval_mid) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = interval_mid, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se)) +
+  geom_pointrange() + geom_line() +
+  labs(x = "Interval (s, from stimulus onset)", y = "Confidence RT (s)") +
+  theme_classic(base_size = 12)
+```
