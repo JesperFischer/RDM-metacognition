@@ -1061,59 +1061,62 @@ conf_rt %&gt;%
 </div>
 <div id="summary-of-the-positive-control-analyses" class="section level1">
 <h1>Summary of the positive control analyses</h1>
-<p>To evaluate the success of the experimental paradigm, we conducted a
-range of positive control analyses on the behavioural data. All models
-were Bayesian hierarchical regressions with a full random-effects
-structure. For each effect we report the posterior mean (β), the 95%
-highest density interval (HDI), the posterior probability of the
-direction of the effect and a Savage–Dickey Bayes factor (BF10).</p>
+<p>To evaluate the success of the experimental paradigm we conducted a
+range of positive control analyses on the behavioral data. All models
+were Bayesian hierarchical models with full random effects structure. We
+report each effect a posterior mean with the 95% Highest density
+interval (HDI), together with the posterior probability of the direction
+of the effect and the savage dicky bayes factor (BF10).</p>
 <p>First, we investigated whether the staircasing of coherence was
-successful. We tested this using two mixed effects regressions in which
-response accuracy and response time on the staircase trials were
-regressed on z-scored coherence. A mixed effects logistic regression
-showed that the log odds of responding correctly increased with stimulus
-coherence (β = 0.77, 95% HDI [0.52, 1.05], P(β &gt; 0) &gt; 0.999, BF10
-&gt; 1000). Additionally, as coherence increased, response times
-decreased (mixed effects linear regression on log response times, β =
--0.102, 95% HDI [-0.136, -0.067], P(β &lt; 0) &gt; 0.999, BF10 &gt;
-1000). Both analyses indicated that the task became easier as coherence
-increased.</p>
-<p>Next, we investigated whether the extracted coherence levels produced
-the expected accuracies. We did this using a mixed effects logistic
-regression predicting accuracy from the participant-specific coherence
-level in the main experiment. We found that as coherence increased so
-did accuracy (β = 0.80, 95% HDI [0.68, 0.93], P(β &gt; 0) &gt; 0.999,
-BF10 &gt; 1000; log odds per level). The model-estimated probabilities
-of responding correctly (population average, mean [95% HDI]) were 0.58
-[0.55, 0.62], 0.76 [0.72, 0.80], 0.85 [0.82, 0.89], 0.91 [0.88, 0.93],
-0.94 [0.92, 0.96] for the targeted accuracies of 0.51, 0.60, 0.70, 0.80
-and 0.99, respectively.</p>
-<p>Next, we investigated how participants’ confidence ratings related to
-coherence and accuracy. Here we predicted ratings on the 0–1 scale using
-a mixed effects ordered beta regression with coherence (z-scored within
-participant), choice accuracy, rating prompt (confidence or visibility)
-and all their interactions as predictors (coefficients on the logit
-scale, per SD of coherence). We found that as coherence increased so did
-confidence ratings when the choice was correct (β = 0.36, 95% HDI [0.27,
-0.44], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000), and that this increase
-was smaller when the choice was incorrect (coherence × accuracy
-interaction, β = 0.52, 95% HDI [0.36, 0.68], P(β &gt; 0) &gt; 0.999,
-BF10 &gt; 1000); for incorrect choices the effect of coherence on
-confidence was β = -0.16, 95% HDI [-0.27, -0.05], P(β &lt; 0) = 0.999,
-BF10 = 5.19. Next, we investigated whether the rating prompt changed the
-coherence by accuracy interaction. For visibility ratings the coherence
-× accuracy interaction was β = 0.38, 95% HDI [0.17, 0.59], P(β &gt; 0)
-&gt; 0.999, BF10 = 63.07, and the difference between the two prompts
-(coherence × accuracy × prompt interaction) was β = 0.14, 95% HDI
-[-0.04, 0.30], P(β &gt; 0) = 0.947, BF10 = 0.377.</p>
+successful. We tested this using two mixed effects linear models, where
+we regressed response accuracy and response time on the z-scored
+coherence. The mixed effects logistic regression showed that the log
+odds of responding correctly increased with stimulus coherence (β =
+0.77, 95% HDI [0.52, 1.05], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000).
+Additionally as coherence increased response times decreased (mixed
+effects linear regression on log response times, β = -0.102, 95% HDI
+[-0.136, -0.067], P(β &lt; 0) &gt; 0.999, BF10 &gt; 1000). Both analyses
+indicated that as coherence increased the easier the task was.</p>
+<p>Next we investigated how well the extracted coherence levels produced
+the expected accuracies of [0.51, 0.60, 0.70, 0.80, 0.99]. Using a mixed
+effects logistic regression predicting accuracy from the coherence
+level. We found that as coherence increased so did accuracy (β = 0.80,
+95% HDI [0.68, 0.93], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000). The model
+estimated the population average probabilities of responding correctly
+at each coherence level to be (mean [95% HDI]) 0.58 [0.55, 0.62], 0.76
+[0.72, 0.80], 0.85 [0.82, 0.89], 0.91 [0.88, 0.93], 0.94 [0.92,
+0.96].</p>
+<p>Next we investigated how participants’ ratings (confidence and
+visibility) related to coherence and accuracy. Here we predicted the
+ratings using a mixed effects ordered beta regression from coherence
+level, choice accuracy, the rating scale and all their interactions. We
+found that the three way interaction leaned towards a posterior
+probability for an effect, although weak (β = 0.14, 95% HDI [-0.04,
+0.30], P(β &gt; 0) = 0.947, BF10 = 0.377). The two-way interactions for
+coherence by accuracy in each rating type showed that there was an
+increase in the difference between accurate and inaccurate trials with
+coherence in the confidence rating scale (β = 0.52, 95% HDI [0.36,
+0.68], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000), the same was true for
+the visibility scale although smaller (β = 0.38, 95% HDI [0.17, 0.59],
+P(β &gt; 0) &gt; 0.999, BF10 = 63.07). The pairwise main effects of
+coherence in each combination of rating scale and accuracy further
+showed that in both ratings scales accurate choices increased ratings
+(confidence; β = 0.36, 95% HDI [0.27, 0.44], P(β &gt; 0) &gt; 0.999,
+BF10 &gt; 1000), (visibility; β = 0.59, 95% HDI [0.48, 0.72], P(β &gt;
+0) &gt; 0.999, BF10 &gt; 1000), however in the visibility rating scale
+incorrect choices also increased with coherence (β = 0.21, 95% HDI
+[0.05, 0.39], P(β &gt; 0) = 0.992, BF10 = 1.47), whereas for confidence
+ratings incorrect choices decreased confidence with increased coherence
+(β = -0.16, 95% HDI [-0.27, -0.05], P(β &lt; 0) = 0.999, BF10 =
+5.19).</p>
 <p>Finally, we investigated whether participants used the
 post-decisional window. A mixed effects linear regression on log
 confidence response times showed that confidence ratings were given
 faster the longer participants had waited after their decision (β =
 -0.019, 95% HDI [-0.029, -0.010], P(β &lt; 0) &gt; 0.999, BF10 = 5.10;
-per second of waiting), controlling for decision response time (β =
-0.211, 95% HDI [0.164, 0.265], P(β &gt; 0) &gt; 0.999, BF10 &gt;
-1000).</p>
+log response time per second of waiting), controlling for the decision
+response time (β = 0.211, 95% HDI [0.164, 0.265], P(β &gt; 0) &gt;
+0.999, BF10 &gt; 1000).</p>
 </div>
 
 

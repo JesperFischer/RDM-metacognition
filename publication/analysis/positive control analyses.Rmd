@@ -557,6 +557,63 @@ conf_rt %>%
   theme_classic(base_size = 12)
 ```
 
+## does the effect of waiting depend on coherence?
+
+Same model with coherence and the interval x coherence interaction added. Both are centred, so
+interval_c is the effect of waiting at average coherence, and interval_c:coh_z is how much that
+effect changes per SD of coherence.
+
+```{r}
+X = model.matrix(~ 1 + interval_c * coh_z + rt_c, conf_rt)
+
+standata = list(N = nrow(X),
+                S = n_distinct(conf_rt$ID),
+                K = ncol(X),
+                subj = as.integer(factor(conf_rt$ID)),
+                X = X,
+                y = conf_rt$log_RTrating,
+                prior_mu_mean = rep(0, ncol(X)),
+                prior_mu_sd = c(1, rep(0.5, ncol(X) - 1)),
+                prior_tau_sd = rep(0.5, ncol(X)))
+
+m8 = file.path(fit_dir, "conf_rt_coherence.rds")
+if (file.exists(m8)) {
+  fit_conf_rt_coh = readRDS(m8)
+} else {
+  fit_conf_rt_coh = mod_normal$sample(data = standata,
+                                      chains = 4,
+                                      parallel_chains = 4,
+                                      iter_warmup = 1000,
+                                      iter_sampling = 1000,
+                                      adapt_delta = 0.95,
+                                      max_treedepth = 12,
+                                      init = 0,
+                                      refresh = 100)
+  fit_conf_rt_coh$save_object(m8)
+}
+fit_conf_rt_coh$summary(c("mu", "tau"))
+fit_conf_rt_coh$diagnostic_summary()
+
+mu = unclass(fit_conf_rt_coh$draws("mu", format = "matrix"))
+colnames(mu) = colnames(X)
+
+effects = list(
+  "interval (at average coherence)" = list(draws = mu[, "interval_c"], prior_sd = 0.5),
+  "coherence" = list(draws = mu[, "coh_z"], prior_sd = 0.5),
+  "interval x coherence" = list(draws = mu[, "interval_c:coh_z"], prior_sd = 0.5),
+  "decision RT" = list(draws = mu[, "rt_c"], prior_sd = 0.5),
+  # simple slopes of waiting at low (-1 SD) and high (+1 SD) coherence
+  "interval at -1 SD coherence" = list(draws = mu[, "interval_c"] - mu[, "interval_c:coh_z"], prior_sd = sqrt(0.5^2 + 0.5^2)),
+  "interval at +1 SD coherence" = list(draws = mu[, "interval_c"] + mu[, "interval_c:coh_z"], prior_sd = sqrt(0.5^2 + 0.5^2)))
+
+est_conf_rt_coh = imap_dfr(effects, ~ tibble(effect = .y,
+                                             mean = mean(.x$draws),
+                                             hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                             p_positive = mean(.x$draws > 0),
+                                             bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_conf_rt_coh
+```
+
 # Summary of the positive control analyses
 
 ```{r, echo = FALSE}
@@ -579,16 +636,17 @@ est_interaction = imap_dfr(effects, ~ tibble(effect = .y,
 ```
 
 To evaluate the success of the experimental paradigm we conducted a range of positive control analyses
-on the behavioral data. all models were bayesian hierarchical models with full random effects structure.
+on the behavioral data. All models were Bayesian hierarchical models with full random effects structure.
 We report each effect a posterior mean with the 95% Highest density interval (HDI), together with the
-posterior probability of the direction of the effect and the saverage dicky bayes factor (BF10).
+posterior probability of the direction of the effect and the savage dicky bayes factor (BF10).
 
 First, we investigated whether the staircasing of coherence was successful. We tested this using two
-generalized linear models, where we regressed the z-scored coherence on response accuracy and response
-time. The mixed effects logistic regression showed that the log odds of responding correctly increased
-with stimulus coherence (`r fmt_effect(est_sc_acc)`). Additionally as coherence increased response
-times decreased (mixed effects linear regression on log response times, `r fmt_effect(est_sc_rt, digits = 3)`).
-Both analyses indicated that as coherence increased the easier the task was.
+mixed effects linear models, where we regressed response accuracy and response time on the z-scored
+coherence. The mixed effects logistic regression showed that the log odds of responding correctly
+increased with stimulus coherence (`r fmt_effect(est_sc_acc)`). Additionally as coherence increased
+response times decreased (mixed effects linear regression on log response times,
+`r fmt_effect(est_sc_rt, digits = 3)`). Both analyses indicated that as coherence increased the easier
+the task was.
 
 Next we investigated how well the extracted coherence levels produced the expected accuracies of
 [0.51, 0.60, 0.70, 0.80, 0.99]. Using a mixed effects logistic regression predicting accuracy from the
@@ -599,13 +657,19 @@ be (mean [95% HDI]) `r pop_text`.
 Next we investigated how participants' ratings (confidence and visibility) related to coherence and
 accuracy. Here we predicted the ratings using a mixed effects ordered beta regression from coherence
 level, choice accuracy, the rating scale and all their interactions. We found that the three way
-interaction leaned towards a posterior probability for an effect, although weak (`r fmt_effect(est_ratings, 1)`).
-The two-way interactions for coherence by accuracy in each rating type clearly showed that there was a
-greater increase in the difference between accuracy and inaccurate trials with coherence in the
-confidence rating scale (`r fmt_effect(est_interaction, 1)`), as compared to the visibility scale
-(`r fmt_effect(est_interaction, 2)`). The pairwise main effects of coherence in each combination of
-rating scale and accuracy further showed that in for both ratings scales accurate choices increased
-confidence ratings (`r fmt_effect(est_ratings, 4)`), (`r fmt_effect(est_ratings, 6)`), however in the
-visibility rating scale incorrect choices also increased with coherence (`r fmt_effect(est_ratings, 7)`)
-whereas for confidence ratings incorrect choices decreased confidence with increased coherence
-(`r fmt_effect(est_ratings, 5)`)
+interaction leaned towards a posterior probability for an effect, although weak
+(`r fmt_effect(est_ratings, 1)`). The two-way interactions for coherence by accuracy in each rating type
+showed that there was an increase in the difference between accurate and inaccurate trials with
+coherence in the confidence rating scale (`r fmt_effect(est_interaction, 1)`), the same was true for the
+visibility scale although smaller (`r fmt_effect(est_interaction, 2)`). The pairwise main effects of
+coherence in each combination of rating scale and accuracy further showed that in both ratings scales
+accurate choices increased ratings (confidence; `r fmt_effect(est_ratings, 4)`), (visibility;
+`r fmt_effect(est_ratings, 6)`), however in the visibility rating scale incorrect choices also increased
+with coherence (`r fmt_effect(est_ratings, 7)`), whereas for confidence ratings incorrect choices
+decreased confidence with increased coherence (`r fmt_effect(est_ratings, 5)`).
+
+Finally, we investigated whether participants used the post-decisional window. A mixed effects linear
+regression on log confidence response times showed that confidence ratings were given faster the longer
+participants had waited after their decision (`r fmt_effect(est_conf_rt, 1, digits = 3)`; log response
+time per second of waiting), controlling for the decision response time
+(`r fmt_effect(est_conf_rt, 2, digits = 3)`).
