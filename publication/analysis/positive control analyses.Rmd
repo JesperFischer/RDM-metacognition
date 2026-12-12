@@ -556,3 +556,56 @@ conf_rt %>%
   labs(x = "Interval (s, from stimulus onset)", y = "Confidence RT (s)") +
   theme_classic(base_size = 12)
 ```
+
+# Summary of the positive control analyses
+
+```{r, echo = FALSE}
+# coherence x accuracy interaction for each rating prompt, from the joint ratings model (section 3)
+mu = unclass(fit_ratings$draws("mu", format = "matrix"))
+colnames(mu) = c(colnames(model.matrix(~ 1 + coh_z * acc_c * scale_c, ratings[1:2, ])), "log_phi:(Intercept)")
+
+# scale_c = 0.5 confidence, -0.5 visibility
+effects = list(
+  "coherence x accuracy, confidence" =
+    list(draws = mu[, "coh_z:acc_c"] + 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2)),
+  "coherence x accuracy, visibility" =
+    list(draws = mu[, "coh_z:acc_c"] - 0.5 * mu[, "coh_z:acc_c:scale_c"], prior_sd = sqrt(1^2 + 0.5^2)))
+
+est_interaction = imap_dfr(effects, ~ tibble(effect = .y,
+                                             mean = mean(.x$draws),
+                                             hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                             p_positive = mean(.x$draws > 0),
+                                             bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+```
+
+To evaluate the success of the experimental paradigm we conducted a range of positive control analyses
+on the behavioral data. all models were bayesian hierarchical models with full random effects structure.
+We report each effect a posterior mean with the 95% Highest density interval (HDI), together with the
+posterior probability of the direction of the effect and the saverage dicky bayes factor (BF10).
+
+First, we investigated whether the staircasing of coherence was successful. We tested this using two
+generalized linear models, where we regressed the z-scored coherence on response accuracy and response
+time. The mixed effects logistic regression showed that the log odds of responding correctly increased
+with stimulus coherence (`r fmt_effect(est_sc_acc)`). Additionally as coherence increased response
+times decreased (mixed effects linear regression on log response times, `r fmt_effect(est_sc_rt, digits = 3)`).
+Both analyses indicated that as coherence increased the easier the task was.
+
+Next we investigated how well the extracted coherence levels produced the expected accuracies of
+[0.51, 0.60, 0.70, 0.80, 0.99]. Using a mixed effects logistic regression predicting accuracy from the
+coherence level. We found that as coherence increased so did accuracy (`r fmt_effect(est_slope)`). The
+model estimated the population average probabilities of responding correctly at each coherence level to
+be (mean [95% HDI]) `r pop_text`.
+
+Next we investigated how participants' ratings (confidence and visibility) related to coherence and
+accuracy. Here we predicted the ratings using a mixed effects ordered beta regression from coherence
+level, choice accuracy, the rating scale and all their interactions. We found that the three way
+interaction leaned towards a posterior probability for an effect, although weak (`r fmt_effect(est_ratings, 1)`).
+The two-way interactions for coherence by accuracy in each rating type clearly showed that there was a
+greater increase in the difference between accuracy and inaccurate trials with coherence in the
+confidence rating scale (`r fmt_effect(est_interaction, 1)`), as compared to the visibility scale
+(`r fmt_effect(est_interaction, 2)`). The pairwise main effects of coherence in each combination of
+rating scale and accuracy further showed that in for both ratings scales accurate choices increased
+confidence ratings (`r fmt_effect(est_ratings, 4)`), (`r fmt_effect(est_ratings, 6)`), however in the
+visibility rating scale incorrect choices also increased with coherence (`r fmt_effect(est_ratings, 7)`)
+whereas for confidence ratings incorrect choices decreased confidence with increased coherence
+(`r fmt_effect(est_ratings, 5)`)
