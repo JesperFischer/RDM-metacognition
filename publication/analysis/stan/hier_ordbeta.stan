@@ -1,14 +1,15 @@
 // Hierarchical ordered beta regression (Kubinec, 2023) with correlated subject-level
-// coefficients, for ratings on [0, 1] including exact 0s and 1s (confidence, visibility).
-// The likelihood and the induced-Dirichlet prior on the cutpoints are the same as in the
-// confirmatory model (Hierarchical_nolapse_clamped_standard.stan).
+// coefficients for both the location and the precision, for ratings on [0, 1] including exact
+// 0s and 1s (confidence, visibility). Same as hier_ordbeta.stan, except that the log precision is
+// a regression on X_phi whose subject-level coefficients are part of the same multivariate
+// normal as the location coefficients (as confidence precision is in the confirmatory model,
+// Hierarchical_nolapse_clamped_standard.stan).
 //
-//   y_n ~ OrdBeta(eta_n = X_n * b_s, phi_g, c0_g, c1_g)      (eta on the logit scale)
-//   b_s ~ MVN(mu, diag(tau) * Omega * diag(tau))
-//   log(phi_g) ~ Normal(mu_log_phi, tau_log_phi)
+//   y_n ~ OrdBeta(eta_n = X_n * b_s, phi_n = exp(X_phi_n * b_phi_s), c0_g, c1_g)
+//   [b_s, b_phi_s] ~ MVN(mu, diag(tau) * Omega * diag(tau))
 //
-// Precision (phi) and cutpoints are estimated per group g (grp), e.g. per subject, or per
-// subject x rating scale when ratings from different scales are modelled jointly.
+// mu, tau and the priors are ordered as the K location coefficients, then the K_phi log-precision
+// coefficients. Cutpoints are estimated per group g (grp), e.g. per subject x rating scale.
 
 functions {
 
@@ -58,50 +59,48 @@ data {
   int<lower=1> N;
   int<lower=1> S;
   int<lower=1> K;
+  int<lower=1> K_phi;
   array[N] int<lower=1, upper=S> subj;
   int<lower=1> G;
   array[N] int<lower=1, upper=G> grp;
   matrix[N, K] X;
+  matrix[N, K_phi] X_phi;
   vector<lower=0, upper=1>[N] y;
 
-  vector[K] prior_mu_mean;
-  vector<lower=0>[K] prior_mu_sd;
-  vector<lower=0>[K] prior_tau_sd;
+  vector[K + K_phi] prior_mu_mean;
+  vector<lower=0>[K + K_phi] prior_mu_sd;
+  vector<lower=0>[K + K_phi] prior_tau_sd;
+}
+
+transformed data {
+  int P = K + K_phi;
 }
 
 parameters {
-  vector[K] mu;
-  vector<lower=0>[K] tau;
-  cholesky_factor_corr[K] L;
-  matrix[K, S] z;
-
-  real mu_log_phi;
-  real<lower=0> tau_log_phi;
-  vector[G] z_phi;
+  vector[P] mu;
+  vector<lower=0>[P] tau;
+  cholesky_factor_corr[P] L;
+  matrix[P, S] z;
 
   vector[G] c0;
   vector[G] c11;
 }
 
 transformed parameters {
-  matrix[S, K] b = rep_matrix(mu', S) + (diag_pre_multiply(tau, L) * z)';
-  vector[G] phi = exp(mu_log_phi + tau_log_phi * z_phi);
+  matrix[S, P] b_all = rep_matrix(mu', S) + (diag_pre_multiply(tau, L) * z)';
 }
 
 model {
-  vector[N] eta = rows_dot_product(X, b[subj]);
+  vector[N] eta = rows_dot_product(X, b_all[subj, 1:K]);
+  vector[N] log_phi = rows_dot_product(X_phi, b_all[subj, (K + 1):P]);
 
   mu ~ normal(prior_mu_mean, prior_mu_sd);
   tau ~ normal(0, prior_tau_sd);
   L ~ lkj_corr_cholesky(2);
   to_vector(z) ~ std_normal();
 
-  mu_log_phi ~ normal(2, 1.5);
-  tau_log_phi ~ normal(0, 1);
-  z_phi ~ std_normal();
-
   for (n in 1:N) {
-    target += ord_beta_reg_lpdf(y[n] | eta[n], phi[grp[n]], c0[grp[n]], c11[grp[n]]);
+    target += ord_beta_reg_lpdf(y[n] | eta[n], exp(log_phi[n]), c0[grp[n]], c11[grp[n]]);
   }
 
   for (g in 1:G) {
@@ -111,6 +110,6 @@ model {
 }
 
 generated quantities {
-  matrix[K, K] Omega = multiply_lower_tri_self_transpose(L);
+  matrix[P, P] Omega = multiply_lower_tri_self_transpose(L);
   vector[G] c1 = c0 + exp(c11);
 }

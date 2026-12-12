@@ -26,8 +26,7 @@ min_rt = 0.150
 # the three hierarchical models (full random-effects structure, non-centred, LKJ(2) on the correlations)
 mod_logit = cmdstan_model(file.path(stan_dir, "hier_bernoulli_logit.stan"))
 mod_normal = cmdstan_model(file.path(stan_dir, "hier_normal.stan"))
-mod_ordbeta = cmdstan_model(file.path(stan_dir, "hier_ordbeta.stan"))
-mod_ordbeta_phi = cmdstan_model(file.path(stan_dir, "hier_ordbeta_mvn_phi.stan"))   # precision in the MVN
+mod_ordbeta_phi = cmdstan_model(file.path(stan_dir, "hier_ordbeta.stan"))   # precision in the MVN
 
 # text for the write-ups: row i of an estimates table -> "β = ..., 95% HDI [...], P(β > 0) = ..., BF10 = ..."
 # (the posterior probability is given in the direction of the estimate)
@@ -407,7 +406,7 @@ standata = list(N = nrow(X),
                 prior_mu_sd = c(1.5, rep(1, 7), 1.5), 
                 prior_tau_sd = rep(1, 9))
 
-m6 = file.path(fit_dir, "ratings_mvn_phi.rds")
+m6 = file.path(fit_dir, "ratings.rds")
 if (file.exists(m6)) {
   fit_ratings = readRDS(m6)
 } else {
