@@ -27,6 +27,7 @@ min_rt = 0.150
 mod_logit = cmdstan_model(file.path(stan_dir, "hier_bernoulli_logit.stan"))
 mod_normal = cmdstan_model(file.path(stan_dir, "hier_normal.stan"))
 mod_ordbeta = cmdstan_model(file.path(stan_dir, "hier_ordbeta.stan"))
+mod_ordbeta_phi = cmdstan_model(file.path(stan_dir, "hier_ordbeta_mvn_phi.stan"))   # precision in the MVN
 
 # text for the write-ups: row i of an estimates table -> "β = ..., 95% HDI [...], P(β > 0) = ..., BF10 = ..."
 # (the posterior probability is given in the direction of the estimate)
@@ -379,100 +380,38 @@ model-estimated population accuracies (mean [95% HDI]) at the five coherence lev
 `r pop_text`, for targeted accuracies of 0.51, 0.60, 0.70, 0.80 and 0.99, respectively.
 
 
-# 3. confidence tracks accuracy
-
-Confidence should be higher for correct than incorrect choices, and show the folded-X: the
-coherence slope is larger for correct than for incorrect choices.
-
-```{r}
-# ordered beta, confidence blocks; precision and cutpoints per participant
-X = model.matrix(~ 1 + coh_z * acc_c, conf)
-
-standata = list(N = nrow(X), 
-                S = n_distinct(conf$ID), 
-                K = ncol(X),
-                subj = as.integer(factor(conf$ID)),
-                G = n_distinct(conf$ID), 
-                grp = as.integer(factor(conf$ID)),
-                X = X, 
-                y = conf$Confidence,
-                prior_mu_mean = rep(0, 4), 
-                prior_mu_sd = c(1.5, 1, 1, 1), 
-                prior_tau_sd = rep(1, 4))
-
-m5 = file.path(fit_dir, "confidence.rds")
-if (file.exists(m5)) {
-  fit_conf = readRDS(m5)
-} else {
-  fit_conf = mod_ordbeta$sample(data = standata, 
-                                chains = 4, 
-                                parallel_chains = 4,
-                                iter_warmup = 1000, 
-                                iter_sampling = 1000,
-                                adapt_delta = 0.95, 
-                                max_treedepth = 12, 
-                                init = 0, 
-                                refresh = 100)
-  fit_conf$save_object(m5)
-}
-fit_conf$summary(c("mu", "tau"))
-fit_conf$diagnostic_summary()
-
-mu = unclass(fit_conf$draws("mu", format = "matrix"))
-colnames(mu) = colnames(X)
-
-effects = list(
-  "accuracy (correct - incorrect)" =
-    list(draws = mu[, "acc_c"], prior_sd = 1),
-  "coherence x accuracy (slope correct - slope incorrect)" =
-    list(draws = mu[, "coh_z:acc_c"], prior_sd = 1),
-  "coherence slope, correct" =
-    list(draws = mu[, "coh_z"] + 0.5 * mu[, "coh_z:acc_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)),
-  "coherence slope, incorrect" =
-    list(draws = mu[, "coh_z"] - 0.5 * mu[, "coh_z:acc_c"], prior_sd = sqrt(1^2 + 0.5^2 * 1^2)))
-
-est_conf = imap_dfr(effects, ~ tibble(effect = .y,
-                                      mean = mean(.x$draws),
-                                      hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
-                                      p_positive = mean(.x$draws > 0),
-                                      bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
-est_conf
-```
-
-**Write-up:** A Bayesian mixed effects ordered beta regression showed that confidence was higher
-for correct than for incorrect choices (`r fmt_effect(est_conf, 1)`; logit scale, at the
-participant's mean coherence). The effect of coherence on confidence differed between correct and
-incorrect choices (coherence × accuracy, `r fmt_effect(est_conf, 2)`): for correct choices,
-confidence increased with coherence (`r fmt_effect(est_conf, 3)`), whereas for incorrect choices the
-effect of coherence was `r fmt_effect(est_conf, 4)` (logit scale per SD of coherence).
-
-# 4. confidence vs. visibility
+# 3. confidence vs. visibility
 
 Both ratings should increase with coherence, but accuracy should affect confidence more than
 visibility (accuracy x scale interaction > 0).
 
 ```{r}
-# joint ordered beta of both scales; precision and cutpoints per participant x scale
+# joint ordered beta of both scales; cutpoints per participant x scale; one log precision per
+# participant (shared by both scales), in the same multivariate normal as the location coefficients
 X = model.matrix(~ 1 + coh_z * acc_c * scale_c, ratings)
+X_phi = model.matrix(~ 1, ratings)
 grp = interaction(ratings$ID, ratings$scale, drop = TRUE)
 
 standata = list(N = nrow(X), 
                 S = n_distinct(ratings$ID),
                 K = ncol(X),
+                K_phi = ncol(X_phi),
                 subj = as.integer(factor(ratings$ID)),
                 G = nlevels(grp),
                 grp = as.integer(grp),
                 X = X, 
+                X_phi = X_phi,
                 y = ratings$Confidence,
-                prior_mu_mean = rep(0, 8), 
-                prior_mu_sd = c(1.5, rep(1, 7)), 
-                prior_tau_sd = rep(1, 8))
+                # 8 location coefficients, then the log precision
+                prior_mu_mean = c(rep(0, 8), 2), 
+                prior_mu_sd = c(1.5, rep(1, 7), 1.5), 
+                prior_tau_sd = rep(1, 9))
 
-m6 = file.path(fit_dir, "ratings.rds")
+m6 = file.path(fit_dir, "ratings_mvn_phi.rds")
 if (file.exists(m6)) {
   fit_ratings = readRDS(m6)
 } else {
-  fit_ratings = mod_ordbeta$sample(data = standata, chains = 4, parallel_chains = 4,
+  fit_ratings = mod_ordbeta_phi$sample(data = standata, chains = 4, parallel_chains = 4,
                                    iter_warmup = 1000, iter_sampling = 1000,
                                    adapt_delta = 0.95, max_treedepth = 12, init = 0, refresh = 100)
   fit_ratings$save_object(m6)
@@ -481,7 +420,7 @@ fit_ratings$summary(c("mu", "tau"))
 fit_ratings$diagnostic_summary()
 
 mu = unclass(fit_ratings$draws("mu", format = "matrix"))
-colnames(mu) = colnames(X)
+colnames(mu) = c(colnames(X), paste0("log_phi:", colnames(X_phi)))
 
 # scale_c = 0.5 for confidence, -0.5 for visibility; acc_c = 0.5 correct, -0.5 incorrect
 # coherence slope in a cell: coh_z + acc_c*coh_z:acc_c + scale_c*coh_z:scale_c + acc_c*scale_c*coh_z:acc_c:scale_c
@@ -543,7 +482,7 @@ ratings %>%
   theme_classic(base_size = 12)
 ```
 
-# 5. confidence RT and the post-decisional window
+# 4. confidence RT and the post-decisional window
 
 The scale appears interval - RT - 0.05 s after the decision (conf_wait). If participants use the
 wait to evaluate their choice, confidence RTs should be shorter after longer waits. With decision RT
