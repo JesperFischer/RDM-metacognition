@@ -969,52 +969,60 @@ coherence was β = 0.21, 95% HDI [0.05, 0.39], P(β &gt; 0) = 0.992, BF10
 (conf_wait). If participants use the wait to evaluate their choice,
 confidence RTs should be shorter after longer waits. With decision RT in
 the model, the interval coefficient is the effect of one more second of
-waiting. Trials where the decision came too late for any wait (conf_wait
-&lt;= 0) are left out.</p>
+waiting. Coherence and the interval x coherence interaction test whether
+the effect of waiting depends on coherence. Both are centred, so
+interval_c is the effect of waiting at average coherence, and
+interval_c:coh_z is how much that effect changes per SD of coherence.
+Trials where the decision came too late for any wait (conf_wait &lt;= 0)
+are left out.</p>
 <pre class="r"><code>conf_rt = conf %&gt;%
   filter(conf_wait &gt; 0, !is.na(RTrating), RTrating &gt; 0) %&gt;%
   mutate(log_RTrating = log(RTrating),
          rt_c = RT - mean(RT))
 
-X = model.matrix(~ 1 + interval_c + rt_c, conf_rt)
+X = model.matrix(~ 1 + interval_c * coh_z + rt_c, conf_rt)
 
-standata = list(N = nrow(X), 
-                S = n_distinct(conf_rt$ID), 
+standata = list(N = nrow(X),
+                S = n_distinct(conf_rt$ID),
                 K = ncol(X),
                 subj = as.integer(factor(conf_rt$ID)),
-                X = X, 
+                X = X,
                 y = conf_rt$log_RTrating,
-                prior_mu_mean = c(0, 0, 0), 
-                prior_mu_sd = c(1, 0.5, 0.5), 
-                prior_tau_sd = c(0.5, 0.5, 0.5))
+                prior_mu_mean = rep(0, ncol(X)),
+                prior_mu_sd = c(1, rep(0.5, ncol(X) - 1)),
+                prior_tau_sd = rep(0.5, ncol(X)))
 
-m7 = file.path(fit_dir, &quot;conf_rt.rds&quot;)
-if (file.exists(m7)) {
-  fit_conf_rt = readRDS(m7)
+m8 = file.path(fit_dir, &quot;conf_rt_coherence.rds&quot;)
+if (file.exists(m8)) {
+  fit_conf_rt_coh = readRDS(m8)
 } else {
-  fit_conf_rt = mod_normal$sample(data = standata, 
-                                  chains = 4, 
-                                  parallel_chains = 4,
-                                  iter_warmup = 1000, 
-                                  iter_sampling = 1000,
-                                  adapt_delta = 0.95, 
-                                  max_treedepth = 12, 
-                                  init = 0, 
-                                  refresh = 100)
-  fit_conf_rt$save_object(m7)
+  fit_conf_rt_coh = mod_normal$sample(data = standata,
+                                      chains = 4,
+                                      parallel_chains = 4,
+                                      iter_warmup = 1000,
+                                      iter_sampling = 1000,
+                                      adapt_delta = 0.95,
+                                      max_treedepth = 12,
+                                      init = 0,
+                                      refresh = 100)
+  fit_conf_rt_coh$save_object(m8)
 }
-fit_conf_rt$summary(c(&quot;mu&quot;, &quot;tau&quot;))</code></pre>
-<pre><code>## # A tibble: 6 × 10
-##   variable    mean  median      sd     mad      q5     q95  rhat ess_bulk
-##   &lt;chr&gt;      &lt;dbl&gt;   &lt;dbl&gt;   &lt;dbl&gt;   &lt;dbl&gt;   &lt;dbl&gt;   &lt;dbl&gt; &lt;dbl&gt;    &lt;dbl&gt;
-## 1 mu[1]     0.111   0.111  0.0209  0.0211   0.0774  0.145   1.02     412.
-## 2 mu[2]    -0.0192 -0.0191 0.00493 0.00472 -0.0275 -0.0112  1.00    2944.
-## 3 mu[3]     0.211   0.211  0.0258  0.0250   0.169   0.254   1.00    1671.
-## 4 tau[1]    0.150   0.149  0.0172  0.0167   0.125   0.181   1.01     678.
-## 5 tau[2]    0.0241  0.0239 0.00555 0.00538  0.0153  0.0336  1.00    1598.
-## 6 tau[3]    0.166   0.165  0.0214  0.0210   0.133   0.203   1.00    1949.
+fit_conf_rt_coh$summary(c(&quot;mu&quot;, &quot;tau&quot;))</code></pre>
+<pre><code>## # A tibble: 10 × 10
+##    variable     mean   median      sd     mad        q5      q95  rhat ess_bulk
+##    &lt;chr&gt;       &lt;dbl&gt;    &lt;dbl&gt;   &lt;dbl&gt;   &lt;dbl&gt;     &lt;dbl&gt;    &lt;dbl&gt; &lt;dbl&gt;    &lt;dbl&gt;
+##  1 mu[1]     0.111    0.112   0.0226  0.0223   0.0739    0.148   1.01      369.
+##  2 mu[2]    -0.0187  -0.0186  0.00497 0.00493 -0.0269   -0.0106  1.00     3300.
+##  3 mu[3]     0.00105  0.00116 0.00563 0.00551 -0.00852   0.0100  1.00     2573.
+##  4 mu[4]     0.210    0.210   0.0264  0.0265   0.167     0.254   1.00     2300.
+##  5 mu[5]     0.00242  0.00239 0.00352 0.00348 -0.00333   0.00825 1.00     6937.
+##  6 tau[1]    0.152    0.151   0.0174  0.0166   0.126     0.184   1.00      654.
+##  7 tau[2]    0.0240   0.0238  0.00542 0.00515  0.0152    0.0332  1.00     1953.
+##  8 tau[3]    0.0310   0.0309  0.00512 0.00497  0.0230    0.0400  0.999    1791.
+##  9 tau[4]    0.165    0.164   0.0219  0.0212   0.132     0.203   1.00     1980.
+## 10 tau[5]    0.00633  0.00579 0.00419 0.00451  0.000561  0.0138  1.00     1631.
 ## # ℹ 1 more variable: ess_tail &lt;dbl&gt;</code></pre>
-<pre class="r"><code>fit_conf_rt$diagnostic_summary()</code></pre>
+<pre class="r"><code>fit_conf_rt_coh$diagnostic_summary()</code></pre>
 <pre><code>## $num_divergent
 ## [1] 0 0 0 0
 ## 
@@ -1022,31 +1030,44 @@ fit_conf_rt$summary(c(&quot;mu&quot;, &quot;tau&quot;))</code></pre>
 ## [1] 0 0 0 0
 ## 
 ## $ebfmi
-## [1] 0.7000431 0.6277237 0.7947485 0.6582466</code></pre>
-<pre class="r"><code>mu = unclass(fit_conf_rt$draws(&quot;mu&quot;, format = &quot;matrix&quot;))
+## [1] 0.8211700 0.7000655 0.6663291 0.6335419</code></pre>
+<pre class="r"><code>mu = unclass(fit_conf_rt_coh$draws(&quot;mu&quot;, format = &quot;matrix&quot;))
 colnames(mu) = colnames(X)
 
 effects = list(
-  &quot;interval (log confidence RT per second of waiting)&quot; = list(draws = mu[, &quot;interval_c&quot;], prior_sd = 0.5),
-  &quot;decision RT (log confidence RT per second of decision RT)&quot; = list(draws = mu[, &quot;rt_c&quot;], prior_sd = 0.5))
+  &quot;interval (at average coherence)&quot; = list(draws = mu[, &quot;interval_c&quot;], prior_sd = 0.5),
+  &quot;coherence&quot; = list(draws = mu[, &quot;coh_z&quot;], prior_sd = 0.5),
+  &quot;interval x coherence&quot; = list(draws = mu[, &quot;interval_c:coh_z&quot;], prior_sd = 0.5),
+  &quot;decision RT&quot; = list(draws = mu[, &quot;rt_c&quot;], prior_sd = 0.5),
+  # simple slopes of waiting at low (-1 SD) and high (+1 SD) coherence
+  &quot;interval at -1 SD coherence&quot; = list(draws = mu[, &quot;interval_c&quot;] - mu[, &quot;interval_c:coh_z&quot;], prior_sd = sqrt(0.5^2 + 0.5^2)),
+  &quot;interval at +1 SD coherence&quot; = list(draws = mu[, &quot;interval_c&quot;] + mu[, &quot;interval_c:coh_z&quot;], prior_sd = sqrt(0.5^2 + 0.5^2)))
 
-est_conf_rt = imap_dfr(effects, ~ tibble(effect = .y,
-                                         mean = mean(.x$draws),
-                                         hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
-                                         p_positive = mean(.x$draws &gt; 0),
-                                         bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
-est_conf_rt</code></pre>
-<pre><code>## # A tibble: 2 × 6
-##   effect                              mean hdi_lower hdi_upper p_positive   bf10
-##   &lt;chr&gt;                              &lt;dbl&gt;     &lt;dbl&gt;     &lt;dbl&gt;      &lt;dbl&gt;  &lt;dbl&gt;
-## 1 interval (log confidence RT per… -0.0192   -0.0294  -0.00983          0 5.10e0
-## 2 decision RT (log confidence RT …  0.211     0.164    0.265            1 1.51e6</code></pre>
+est_conf_rt_coh = imap_dfr(effects, ~ tibble(effect = .y,
+                                             mean = mean(.x$draws),
+                                             hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                             p_positive = mean(.x$draws &gt; 0),
+                                             bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_conf_rt_coh</code></pre>
+<pre><code>## # A tibble: 6 × 6
+##   effect                             mean hdi_lower hdi_upper p_positive    bf10
+##   &lt;chr&gt;                             &lt;dbl&gt;     &lt;dbl&gt;     &lt;dbl&gt;      &lt;dbl&gt;   &lt;dbl&gt;
+## 1 interval (at average coherenc… -0.0187   -0.0290   -0.00959     0      3.80e+0
+## 2 coherence                       0.00105  -0.0111    0.0111      0.582  1.11e-2
+## 3 interval x coherence            0.00242  -0.00442   0.00942     0.756  8.79e-3
+## 4 decision RT                     0.210     0.162     0.266       1      1.03e+6
+## 5 interval at -1 SD coherence    -0.0211   -0.0333   -0.00861     0.0005 1.95e+0
+## 6 interval at +1 SD coherence    -0.0163   -0.0282   -0.00496     0.0045 2.75e-1</code></pre>
 <p><strong>Write-up:</strong> A Bayesian mixed effects linear regression
 on log confidence RTs showed that confidence ratings were given faster
 the longer participants had waited after their decision (β = -0.019, 95%
-HDI [-0.029, -0.010], P(β &lt; 0) &gt; 0.999, BF10 = 5.10; log RT per
-second of waiting), controlling for decision RT (β = 0.211, 95% HDI
-[0.164, 0.265], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000).</p>
+HDI [-0.029, -0.010], P(β &lt; 0) &gt; 0.999, BF10 = 3.80; log RT per
+second of waiting), controlling for decision RT (β = 0.210, 95% HDI
+[0.162, 0.266], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000). Coherence did
+not affect confidence RTs (β = 0.001, 95% HDI [-0.011, 0.011], P(β &gt;
+0) = 0.582, BF10 = 0.011), and the effect of waiting did not depend on
+coherence (β = 0.002, 95% HDI [-0.004, 0.009], P(β &gt; 0) = 0.756, BF10
+= 0.009).</p>
 <pre class="r"><code>interval_bins = seq(2, 5, by = 0.5)
 
 conf_rt %&gt;%
@@ -1061,6 +1082,8 @@ conf_rt %&gt;%
 </div>
 <div id="summary-of-the-positive-control-analyses" class="section level1">
 <h1>Summary of the positive control analyses</h1>
+<div id="control-analyses" class="section level2">
+<h2>Control analyses</h2>
 <p>To evaluate the success of the experimental paradigm we conducted a
 range of positive control analyses on the behavioral data. All models
 were Bayesian hierarchical models with full random effects structure. We
@@ -1068,30 +1091,33 @@ report each effect a posterior mean with the 95% Highest density
 interval (HDI), together with the posterior probability of the direction
 of the effect and the savage dicky bayes factor (BF10).</p>
 <p>First, we investigated whether the staircasing of coherence was
-successful. We tested this using two mixed effects linear models, where
-we regressed response accuracy and response time on the z-scored
-coherence. The mixed effects logistic regression showed that the log
-odds of responding correctly increased with stimulus coherence (β =
-0.77, 95% HDI [0.52, 1.05], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000).
-Additionally as coherence increased response times decreased (mixed
-effects linear regression on log response times, β = -0.102, 95% HDI
-[-0.136, -0.067], P(β &lt; 0) &gt; 0.999, BF10 &gt; 1000). Both analyses
-indicated that as coherence increased the easier the task was.</p>
+successful. We tested this using two mixed effects models, where we
+regressed response accuracy and response time on the z-scored coherence.
+The mixed effects logistic regression showed that the log odds of
+responding correctly increased with stimulus coherence (β = 0.77, 95%
+HDI [0.52, 1.05], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000). Additionally
+as coherence increased response times decreased (mixed effects linear
+regression on log response times, β = -0.102, 95% HDI [-0.136, -0.067],
+P(β &lt; 0) &gt; 0.999, BF10 &gt; 1000). Both analyses indicated that as
+coherence increased the easier the task was.</p>
 <p>Next we investigated how well the extracted coherence levels produced
 the expected accuracies of [0.51, 0.60, 0.70, 0.80, 0.99]. Using a mixed
 effects logistic regression predicting accuracy from the coherence
-level. We found that as coherence increased so did accuracy (β = 0.80,
+level, we found that as coherence increased so did accuracy (β = 0.80,
 95% HDI [0.68, 0.93], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000). The model
 estimated the population average probabilities of responding correctly
 at each coherence level to be (mean [95% HDI]) 0.58 [0.55, 0.62], 0.76
-[0.72, 0.80], 0.85 [0.82, 0.89], 0.91 [0.88, 0.93], 0.94 [0.92,
-0.96].</p>
+[0.72, 0.80], 0.85 [0.82, 0.89], 0.91 [0.88, 0.93], 0.94 [0.92, 0.96].
+Accuracy was above the targets at the lower coherence levels and below
+it at the highest level, however levels remained clearly ordered with
+varying degrees of accuracy which was the goal.</p>
 <p>Next we investigated how participants’ ratings (confidence and
 visibility) related to coherence and accuracy. Here we predicted the
 ratings using a mixed effects ordered beta regression from coherence
 level, choice accuracy, the rating scale and all their interactions. We
-found that the three way interaction leaned towards a posterior
-probability for an effect, although weak (β = 0.14, 95% HDI [-0.04,
+found that the three way interaction leaned towards a larger coherence
+by accuracy interaction for confidence over visibility ratings, however
+the Bayes factor weakly favored no difference (β = 0.14, 95% HDI [-0.04,
 0.30], P(β &gt; 0) = 0.947, BF10 = 0.377). The two-way interactions for
 coherence by accuracy in each rating type showed that there was an
 increase in the difference between accurate and inaccurate trials with
@@ -1100,23 +1126,36 @@ coherence in the confidence rating scale (β = 0.52, 95% HDI [0.36,
 the visibility scale although smaller (β = 0.38, 95% HDI [0.17, 0.59],
 P(β &gt; 0) &gt; 0.999, BF10 = 63.07). The pairwise main effects of
 coherence in each combination of rating scale and accuracy further
-showed that in both ratings scales accurate choices increased ratings
-(confidence; β = 0.36, 95% HDI [0.27, 0.44], P(β &gt; 0) &gt; 0.999,
-BF10 &gt; 1000), (visibility; β = 0.59, 95% HDI [0.48, 0.72], P(β &gt;
-0) &gt; 0.999, BF10 &gt; 1000), however in the visibility rating scale
-incorrect choices also increased with coherence (β = 0.21, 95% HDI
-[0.05, 0.39], P(β &gt; 0) = 0.992, BF10 = 1.47), whereas for confidence
-ratings incorrect choices decreased confidence with increased coherence
-(β = -0.16, 95% HDI [-0.27, -0.05], P(β &lt; 0) = 0.999, BF10 =
-5.19).</p>
-<p>Finally, we investigated whether participants used the
-post-decisional window. A mixed effects linear regression on log
-confidence response times showed that confidence ratings were given
-faster the longer participants had waited after their decision (β =
--0.019, 95% HDI [-0.029, -0.010], P(β &lt; 0) &gt; 0.999, BF10 = 5.10;
-log response time per second of waiting), controlling for the decision
-response time (β = 0.211, 95% HDI [0.164, 0.265], P(β &gt; 0) &gt;
-0.999, BF10 &gt; 1000).</p>
+showed that in for correct choices, ratings increased with coherence in
+both scales (confidence; β = 0.36, 95% HDI [0.27, 0.44], P(β &gt; 0)
+&gt; 0.999, BF10 &gt; 1000), (visibility; β = 0.59, 95% HDI [0.48,
+0.72], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000), for incorrect choices,
+visibility ratings also increased with coherence, although with an weak
+evidence from the Bayes factor (β = 0.21, 95% HDI [0.05, 0.39], P(β &gt;
+0) = 0.992, BF10 = 1.47), whereas for confidence ratings incorrect
+choices decreased confidence with increased coherence (β = -0.16, 95%
+HDI [-0.27, -0.05], P(β &lt; 0) = 0.999, BF10 = 5.19).</p>
+<p>Finally, we investigated whether the experimental manipulation of the
+post-decisional window influenced confidence response times. Because the
+interval before the confidence scale was timed from stimulus onset, the
+post-decisional window on a given trial equals this interval minus the
+decision response time. We therefore regressed log confidence response
+times on the interval, the decision response time, coherence and the
+interaction between the interval and coherence. Conditioning on decision
+response time makes the interval coefficient the effect of one
+additional second of post-decisional window. Confidence ratings were
+given faster the longer the post decisional window was (β = -0.019, 95%
+HDI [-0.029, -0.010], P(β &lt; 0) &gt; 0.999, BF10 = 3.80; log response
+time per second). Furthermore, as decision response times increased, so
+did the time to make a confidence judgement (β = 0.210, 95% HDI [0.162,
+0.266], P(β &gt; 0) &gt; 0.999, BF10 &gt; 1000). coherence did not
+influence the how much the post decision interval changed the time to
+make a confidence judgement (interval × coherence interaction, β =
+0.002, 95% HDI [-0.004, 0.009], P(β &gt; 0) = 0.756, BF10 = 0.009), also
+coherence by itself did not influence confidence response time beyond
+that explained by the decision response time (β = 0.001, 95% HDI
+[-0.011, 0.011], P(β &gt; 0) = 0.582, BF10 = 0.011).</p>
+</div>
 </div>
 
 

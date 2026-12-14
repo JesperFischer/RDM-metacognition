@@ -11,7 +11,12 @@ load_data = function(data_dir = here::here("Sequential sampling","Data"), trialt
   #  - no decision within 2 s: resp = "[]", scale = None, cor = 0, SR_conf = None, interval = None,
   #    and RTdec is NOT reset, i.e. it holds the RT of the previous trial.
   #  - no rating within 3 s: SR_conf = None (scale is still recorded).
-  
+  #  - key press registered in the last frame of the 2 s window: the task checks for a key
+  #    before checking the time, so the response is kept, but the time-out branch also runs
+  #    ("No response, try to be faster next trial!" for 1 s) before the RT is taken. These
+  #    trials have RT of about 3.02 s and were shown to the participant as misses, so they are
+  #    treated as no-decision trials here (17 trials in the included sample).
+
   files = list.files(data_dir, recursive = T, full.names = T)
   paths = files[grepl("\\d\\.csv$", files)]
   
@@ -23,7 +28,8 @@ load_data = function(data_dir = here::here("Sequential sampling","Data"), trialt
     dd = read.csv(path, na.strings = c("None", "NA", "")) %>% mutate(X = NULL) %>% 
       filter(Trialtype %in% trialtypes) %>% 
       mutate(ID = subjectID,
-             no_decision = !(resp %in% c("up", "down")),
+             # 2.5 s separates the late key presses (about 3.02 s, see above) from valid RTs (< 2 s)
+             no_decision = !(resp %in% c("up", "down")) | coalesce(as.numeric(RTdec) > 2.5, FALSE),
              resp = case_when(resp == "down" ~ 0, resp == "up" ~ 1, TRUE ~ NA_real_),
              RTdec = ifelse(no_decision, NA, as.numeric(RTdec)),
              cor = ifelse(no_decision, NA, cor),
@@ -55,8 +61,9 @@ load_data = function(data_dir = here::here("Sequential sampling","Data"), trialt
              no_rating = !no_decision & is.na(Confidence),
              RTrating = as.numeric(RTrating),
              # actual time between the response and the rating scale: the task waits
-             # interval - RT - 0.05 s (RDM_mrr.py), i.e. `interval` is timed from stimulus onset
-             conf_wait = interval - RT - 0.05) %>%
+             # interval - RT - 0.05 s, sends a 50 ms trigger pulse, then shows the scale
+             # (RDM_mrr.py:1181-1183), i.e. `interval` is timed from the start of the trial
+             conf_wait = interval - RT) %>%
       select(X,Correct,Y,RT,Confidence,scale,D, coherence,Trialtype,ACC,RTrating,
              interval,conf_wait,interTrial.interval,block,any_of("dotlife"),
              subject,age,gender,ID,no_decision,no_rating) %>%
@@ -89,8 +96,9 @@ prepare_model_data = function(df,
   #    coherence 0.9 instead of 0.3 (overwritten variable), giving very low dotlife values that
   #    together with high coherence produced a reverse-phi-like illusion (guessing-like
   #    performance at the highest coherences).
-  #  - sub030: did not complete the final block; that block is treated as not administered
-  #    (i.e. it does not count towards the no-response rate).
+  #  - sub030: the participant had to leave before the final block; the experimenter clicked
+  #    through that block to end the session, so its responses are not the participant's.
+  #    The block is treated as not administered (it does not count towards the no-response rate).
   
   coherence_cut = c("RDM_reportz_sub001.csv" = 0.6,
                     "RDM_reportz_sub010.csv" = 0.4)

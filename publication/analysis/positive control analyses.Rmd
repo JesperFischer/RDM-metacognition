@@ -131,7 +131,7 @@ if (file.exists(m1)) {
                                 parallel_chains = 4,
                                 iter_warmup = 1000, 
                                 iter_sampling = 1000,
-                                adapt_delta = 0.95, 
+                                adapt_delta = 0.99, 
                                 max_treedepth = 12, 
                                 init = 0, 
                                 refresh = 100)
@@ -175,7 +175,7 @@ if (file.exists(m2)) {
                                 parallel_chains = 4,
                                 iter_warmup = 1000, 
                                 iter_sampling = 1000,
-                                adapt_delta = 0.95, 
+                                adapt_delta = 0.99, 
                                 max_treedepth = 12, 
                                 init = 0, 
                                 refresh = 100)
@@ -252,7 +252,7 @@ if (file.exists(m3)) {
 } else {
   fit_levels = mod_logit$sample(data = standata, chains = 4, parallel_chains = 4,
                                 iter_warmup = 1000, iter_sampling = 1000,
-                                adapt_delta = 0.95, max_treedepth = 12, init = 0, refresh = 100)
+                                adapt_delta = 0.99, max_treedepth = 12, init = 0, refresh = 100)
   fit_levels$save_object(m3)
 }
 fit_levels$summary(c("mu", "tau"))
@@ -348,7 +348,7 @@ if (file.exists(m4)) {
                                parallel_chains = 4,
                                iter_warmup = 1000, 
                                iter_sampling = 1000,
-                               adapt_delta = 0.95, 
+                               adapt_delta = 0.99, 
                                max_treedepth = 12, 
                                init = 0, 
                                refresh = 100)
@@ -412,7 +412,7 @@ if (file.exists(m6)) {
 } else {
   fit_ratings = mod_ordbeta_phi$sample(data = standata, chains = 4, parallel_chains = 4,
                                    iter_warmup = 1000, iter_sampling = 1000,
-                                   adapt_delta = 0.95, max_treedepth = 12, init = 0, refresh = 100)
+                                   adapt_delta = 0.99, max_treedepth = 12, init = 0, refresh = 100)
   fit_ratings$save_object(m6)
 }
 fit_ratings$summary(c("mu", "tau"))
@@ -485,8 +485,11 @@ ratings %>%
 
 The scale appears interval - RT - 0.05 s after the decision (conf_wait). If participants use the
 wait to evaluate their choice, confidence RTs should be shorter after longer waits. With decision RT
-in the model, the interval coefficient is the effect of one more second of waiting. Trials where
-the decision came too late for any wait (conf_wait <= 0) are left out.
+in the model, the interval coefficient is the effect of one more second of waiting. Coherence and the
+interval x coherence interaction test whether the effect of waiting depends on coherence. Both are
+centred, so interval_c is the effect of waiting at average coherence, and interval_c:coh_z is how much
+that effect changes per SD of coherence. Trials where the decision came too late for any wait
+(conf_wait <= 0) are left out.
 
 ```{r}
 conf_rt = conf %>%
@@ -494,76 +497,6 @@ conf_rt = conf %>%
   mutate(log_RTrating = log(RTrating),
          rt_c = RT - mean(RT))
 
-X = model.matrix(~ 1 + interval_c + rt_c, conf_rt)
-
-standata = list(N = nrow(X), 
-                S = n_distinct(conf_rt$ID), 
-                K = ncol(X),
-                subj = as.integer(factor(conf_rt$ID)),
-                X = X, 
-                y = conf_rt$log_RTrating,
-                prior_mu_mean = c(0, 0, 0), 
-                prior_mu_sd = c(1, 0.5, 0.5), 
-                prior_tau_sd = c(0.5, 0.5, 0.5))
-
-m7 = file.path(fit_dir, "conf_rt.rds")
-if (file.exists(m7)) {
-  fit_conf_rt = readRDS(m7)
-} else {
-  fit_conf_rt = mod_normal$sample(data = standata, 
-                                  chains = 4, 
-                                  parallel_chains = 4,
-                                  iter_warmup = 1000, 
-                                  iter_sampling = 1000,
-                                  adapt_delta = 0.95, 
-                                  max_treedepth = 12, 
-                                  init = 0, 
-                                  refresh = 100)
-  fit_conf_rt$save_object(m7)
-}
-fit_conf_rt$summary(c("mu", "tau"))
-fit_conf_rt$diagnostic_summary()
-
-mu = unclass(fit_conf_rt$draws("mu", format = "matrix"))
-colnames(mu) = colnames(X)
-
-effects = list(
-  "interval (log confidence RT per second of waiting)" = list(draws = mu[, "interval_c"], prior_sd = 0.5),
-  "decision RT (log confidence RT per second of decision RT)" = list(draws = mu[, "rt_c"], prior_sd = 0.5))
-
-est_conf_rt = imap_dfr(effects, ~ tibble(effect = .y,
-                                         mean = mean(.x$draws),
-                                         hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
-                                         p_positive = mean(.x$draws > 0),
-                                         bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
-est_conf_rt
-```
-
-**Write-up:** A Bayesian mixed effects linear regression on log confidence RTs showed that
-confidence ratings were given faster the longer participants had waited after their decision
-(`r fmt_effect(est_conf_rt, 1, digits = 3)`; log RT per second of waiting), controlling for decision
-RT (`r fmt_effect(est_conf_rt, 2, digits = 3)`).
-
-```{r}
-interval_bins = seq(2, 5, by = 0.5)
-
-conf_rt %>%
-  mutate(interval_mid = interval_bins[as.integer(cut(interval, interval_bins, include.lowest = TRUE))] + 0.25) %>%
-  group_by(ID, interval_mid) %>% summarize(v = mean(RTrating), .groups = "drop") %>%
-  group_by(interval_mid) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
-  ggplot(aes(x = interval_mid, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se)) +
-  geom_pointrange() + geom_line() +
-  labs(x = "Interval (s, from stimulus onset)", y = "Confidence RT (s)") +
-  theme_classic(base_size = 12)
-```
-
-## does the effect of waiting depend on coherence?
-
-Same model with coherence and the interval x coherence interaction added. Both are centred, so
-interval_c is the effect of waiting at average coherence, and interval_c:coh_z is how much that
-effect changes per SD of coherence.
-
-```{r}
 X = model.matrix(~ 1 + interval_c * coh_z + rt_c, conf_rt)
 
 standata = list(N = nrow(X),
@@ -585,7 +518,7 @@ if (file.exists(m8)) {
                                       parallel_chains = 4,
                                       iter_warmup = 1000,
                                       iter_sampling = 1000,
-                                      adapt_delta = 0.95,
+                                      adapt_delta = 0.99,
                                       max_treedepth = 12,
                                       init = 0,
                                       refresh = 100)
@@ -614,6 +547,26 @@ est_conf_rt_coh = imap_dfr(effects, ~ tibble(effect = .y,
 est_conf_rt_coh
 ```
 
+**Write-up:** A Bayesian mixed effects linear regression on log confidence RTs showed that
+confidence ratings were given faster the longer participants had waited after their decision
+(`r fmt_effect(est_conf_rt_coh, 1, digits = 3)`; log RT per second of waiting), controlling for decision
+RT (`r fmt_effect(est_conf_rt_coh, 4, digits = 3)`). Coherence did not affect confidence RTs
+(`r fmt_effect(est_conf_rt_coh, 2, digits = 3)`), and the effect of waiting did not depend on coherence
+(`r fmt_effect(est_conf_rt_coh, 3, digits = 3)`).
+
+```{r}
+interval_bins = seq(2, 5, by = 0.5)
+
+conf_rt %>%
+  mutate(interval_mid = interval_bins[as.integer(cut(interval, interval_bins, include.lowest = TRUE))] + 0.25) %>%
+  group_by(ID, interval_mid) %>% summarize(v = mean(RTrating), .groups = "drop") %>%
+  group_by(interval_mid) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = interval_mid, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se)) +
+  geom_pointrange() + geom_line() +
+  labs(x = "Interval (s, from stimulus onset)", y = "Confidence RT (s)") +
+  theme_classic(base_size = 12)
+```
+
 # Summary of the positive control analyses
 
 ```{r, echo = FALSE}
@@ -635,41 +588,57 @@ est_interaction = imap_dfr(effects, ~ tibble(effect = .y,
                                              bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
 ```
 
+## Control analyses
+
 To evaluate the success of the experimental paradigm we conducted a range of positive control analyses
 on the behavioral data. All models were Bayesian hierarchical models with full random effects structure.
 We report each effect a posterior mean with the 95% Highest density interval (HDI), together with the
 posterior probability of the direction of the effect and the savage dicky bayes factor (BF10).
 
 First, we investigated whether the staircasing of coherence was successful. We tested this using two
-mixed effects linear models, where we regressed response accuracy and response time on the z-scored
-coherence. The mixed effects logistic regression showed that the log odds of responding correctly
-increased with stimulus coherence (`r fmt_effect(est_sc_acc)`). Additionally as coherence increased
-response times decreased (mixed effects linear regression on log response times,
-`r fmt_effect(est_sc_rt, digits = 3)`). Both analyses indicated that as coherence increased the easier
-the task was.
+mixed effects models, where we regressed response accuracy and response time on the z-scored coherence.
+The mixed effects logistic regression showed that the log odds of responding correctly increased with
+stimulus coherence (`r fmt_effect(est_sc_acc)`). Additionally as coherence increased response times
+decreased (mixed effects linear regression on log response times, `r fmt_effect(est_sc_rt, digits = 3)`).
+Both analyses indicated that as coherence increased the easier the task was.
 
 Next we investigated how well the extracted coherence levels produced the expected accuracies of
 [0.51, 0.60, 0.70, 0.80, 0.99]. Using a mixed effects logistic regression predicting accuracy from the
-coherence level. We found that as coherence increased so did accuracy (`r fmt_effect(est_slope)`). The
+coherence level, we found that as coherence increased so did accuracy (`r fmt_effect(est_slope)`). The
 model estimated the population average probabilities of responding correctly at each coherence level to
 be (mean [95% HDI]) `r pop_text`.
+Accuracy was above the targets at the lower coherence levels and below it at the highest level, however
+levels remained clearly ordered with varying degrees of accuracy which was the goal.
 
 Next we investigated how participants' ratings (confidence and visibility) related to coherence and
 accuracy. Here we predicted the ratings using a mixed effects ordered beta regression from coherence
 level, choice accuracy, the rating scale and all their interactions. We found that the three way
-interaction leaned towards a posterior probability for an effect, although weak
-(`r fmt_effect(est_ratings, 1)`). The two-way interactions for coherence by accuracy in each rating type
-showed that there was an increase in the difference between accurate and inaccurate trials with
-coherence in the confidence rating scale (`r fmt_effect(est_interaction, 1)`), the same was true for the
-visibility scale although smaller (`r fmt_effect(est_interaction, 2)`). The pairwise main effects of
-coherence in each combination of rating scale and accuracy further showed that in both ratings scales
-accurate choices increased ratings (confidence; `r fmt_effect(est_ratings, 4)`), (visibility;
-`r fmt_effect(est_ratings, 6)`), however in the visibility rating scale incorrect choices also increased
-with coherence (`r fmt_effect(est_ratings, 7)`), whereas for confidence ratings incorrect choices
-decreased confidence with increased coherence (`r fmt_effect(est_ratings, 5)`).
+interaction leaned towards a larger coherence by accuracy interaction for confidence over visibility
+ratings, however the Bayes factor weakly favored no difference (`r fmt_effect(est_ratings, 1)`). The
+two-way interactions for coherence by accuracy in each rating type showed that there was an increase in
+the difference between accurate and inaccurate trials with coherence in the confidence rating scale
+(`r fmt_effect(est_interaction, 1)`), the same was true for the visibility scale although smaller
+(`r fmt_effect(est_interaction, 2)`). The pairwise main effects of coherence in each combination of
+rating scale and accuracy further showed that in
+for correct choices, ratings increased with coherence in both scales (confidence;
+`r fmt_effect(est_ratings, 4)`), (visibility; `r fmt_effect(est_ratings, 6)`), for incorrect choices,
+visibility ratings also increased with coherence, although with an weak evidence from the Bayes factor
+(`r fmt_effect(est_ratings, 7)`), whereas for confidence ratings incorrect choices decreased confidence
+with increased coherence (`r fmt_effect(est_ratings, 5)`).
+These results show that confidence but not visibility ratings showed the X-pattern expected if
+confidence reflects the probability that the decision was correct, whereas visibility ratings tracked
+stimulus strength regardless of accuracy.
 
-Finally, we investigated whether participants used the post-decisional window. A mixed effects linear
-regression on log confidence response times showed that confidence ratings were given faster the longer
-participants had waited after their decision (`r fmt_effect(est_conf_rt, 1, digits = 3)`; log response
-time per second of waiting), controlling for the decision response time
-(`r fmt_effect(est_conf_rt, 2, digits = 3)`).
+Finally, we investigated whether the experimental manipulation of the post-decisional window influenced
+confidence response times. Because the interval before the confidence scale was timed from stimulus
+onset, the post-decisional window on a given trial equals this interval minus the decision response
+time. We therefore regressed log confidence response times on the interval, the decision response time,
+coherence and the interaction between the interval and coherence. Conditioning on decision response time
+makes the interval coefficient the effect of one additional second of post-decisional window. Confidence
+ratings were given faster the longer the post decisional window was
+(`r fmt_effect(est_conf_rt_coh, 1, digits = 3)`; log response time per second). Furthermore, as decision
+response times increased, so did the time to make a confidence judgement
+(`r fmt_effect(est_conf_rt_coh, 4, digits = 3)`). coherence did not influence the how much the post
+decision interval changed the time to make a confidence judgement (interval × coherence interaction,
+`r fmt_effect(est_conf_rt_coh, 3, digits = 3)`), also coherence by itself did not influence confidence
+response time beyond that explained by the decision response time (`r fmt_effect(est_conf_rt_coh, 2, digits = 3)`).
