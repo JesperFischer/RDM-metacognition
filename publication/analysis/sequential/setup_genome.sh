@@ -1,11 +1,11 @@
 #!/bin/bash
-# Runs on GenomeDK (called by the one-line launch command in README.md).
+# Runs on GenomeDK. Copy this whole folder to the cluster and run: bash setup_genome.sh
 # 1. finds the Slurm account, 2. picks a work folder with enough space,
 # 3. creates a conda environment with R + CmdStan (first time only),
 # 4. compiles the five Stan models, 5. submits the array job.
 set -euo pipefail
 
-SRC=$HOME/rdm_seq_src
+SRC=$(cd "$(dirname "$0")" && pwd)   # the folder this script was copied to
 
 # --- Slurm account --------------------------------------------------------------------------
 ACCOUNT=${ACCOUNT:-$(sacctmgr show assoc user=$USER format=account -nP | sort -u | head -n 1)}

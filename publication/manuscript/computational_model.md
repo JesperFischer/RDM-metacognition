@@ -1,16 +1,25 @@
 ## Computational model
 
-We modelled choices and confidence ratings jointly with an action-based model of metacognition (ABM). The full derivation and simulations are given in the preregistration; here we summarise the model as fitted. The model was fitted to the confidence trials only; the visibility block was not modelled.
+We modelled choices and confidence ratings jointly with an action-based model of metacognition (ABM). 
+The full derivation and simulations are given in the preregistration; here we summarise the model as fitted. 
+The model was fitted to only trials where the rating scale was confidence, the visibility block was not modelled.
 
 ### First-order choices
 
-On trial $i$, the dots move in direction $D_i \in \{-1, 1\}$ with coherence $X_i$. The participant's internal evidence is a noisy, possibly biased readout of the signed stimulus,
+On trial $i$, the dots move in one direction $D_i \in \{-1, 1\}$ with coherence $X_i$. 
+The participant's internal evidence is a noisy, possibly biased readout of the signed stimulus,
+
 
 $$
 e_i \sim \mathcal{N}(X_i D_i - \beta,\ \sigma_e),
 $$
 
-where $\sigma_e$ is encoding noise and $\beta$ a response bias. Rather than comparing this evidence to a fixed criterion, the choice $a_i \in \{-1, 1\}$ is made by comparing it to a criterion that varies from trial to trial, $c_i \sim \mathcal{N}(0, \sigma_c)$, with $a_i = 1$ if $e_i > c_i$. The choice variability $\sigma_c$ allows the executed choice to contradict the evidence. Integrating out $e_i$ and $c_i$ gives
+where $\sigma_e$ is encoding noise and $\beta$ the response bias. 
+Rather than comparing this evidence to a fixed criterion, the choice $a_i \in \{-1, 1\}$ 
+is made by comparing it to a criterion that varies from trial to trial, 
+$c_i \sim \mathcal{N}(0, \sigma_c)$, with $a_i = 1$ if $e_i > c_i$. 
+The choice variability $\sigma_c$ allows the executed choice to contradict the evidence. 
+Integrating out $e_i$ and $c_i$ gives
 
 $$
 P(a_i = 1) = \Phi\!\left(\frac{X_i D_i - \beta}{\sqrt{\sigma_e^2 + \sigma_c^2}}\right). \tag{1}
@@ -20,9 +29,16 @@ From choices alone, only $\sigma_e^2 + \sigma_c^2$ is identified.
 
 ### Confidence
 
-Confidence is modelled as the rater's probability that the choice was correct. The rater has access to a noisy copy of the evidence, $r_i \sim \mathcal{N}(e_i, \sigma_m)$, where $\sigma_m$ is metacognitive noise. Assuming equal prior probabilities for the two directions and that the rater does not know the objective coherence (fixed to 1), the probability that the dots moved upward is $g\!\left(2 r_i / (\sigma_e^2 + \sigma_m^2)\right)$, with $g$ the logistic function. We approximate $g(x) \approx \Phi(x / 1.7)$, which gives $\Phi\!\left(C r_i / (\sigma_e^2 + \sigma_m^2)\right)$ with $C = 2/1.7$. Confidence is this probability for $a_i = 1$ and its complement for $a_i = -1$.
+Confidence is modelled as the rater's probability that the choice was correct. 
+The rater has access to a noisy copy of the evidence, $r_i \sim \mathcal{N}(e_i, \sigma_m)$,where $\sigma_m$ is metacognitive noise. 
+Assuming equal prior probabilities for the two directions and that the rater does not know the objective coherence (fixed to 1), 
+the probability that the dots moved upward is $g\!\left(2 r_i / (\sigma_e^2 + \sigma_m^2)\right)$,  with $g$ the logistic function. 
+We approximate $g(x) \approx \Phi(x / 1.7)$, which gives $\Phi\!\left(C r_i / (\sigma_e^2 + \sigma_m^2)\right)$ with $C = 2/1.7$. 
+Confidence is this probability for $a_i = 1$ and its complement for $a_i = -1$.
 
-Because the rater knows which choice was made, and the choice depends on the same evidence, the rater's expectation of $r_i$ is conditional on the choice. With $x_i = (X_i D_i - \beta) / \sqrt{\sigma_e^2 + \sigma_c^2}$ and the inverse Mills ratio $\lambda(z) = \phi(z) / \Phi(z)$,
+Because the rater knows which choice was made, and the choice depends on the same evidence, 
+the rater's expectation of $r_i$ is conditional on the choice. 
+With $x_i = (X_i D_i - \beta) / \sqrt{\sigma_e^2 + \sigma_c^2}$ and the inverse Mills ratio $\lambda(z) = \phi(z) / \Phi(z)$,
 
 $$
 \mathbb{E}(r_i \mid a_i) = (X_i D_i - \beta) + a_i \, \frac{\sigma_e^2}{\sqrt{\sigma_e^2 + \sigma_c^2}} \, \lambda(a_i x_i).

@@ -567,6 +567,97 @@ conf_rt %>%
   theme_classic(base_size = 12)
 ```
 
+# 5. model-free check: confidence ~ coherence x accuracy x interval
+
+A check of the computational model's H1 and H2 without the model: does confidence, and its
+separation between correct and incorrect choices, change with the interval?
+- interval: overall change in confidence per second (cf. H2, metacognitive bias)
+- accuracy x interval: change per second in the correct - incorrect difference, i.e. resolution (cf. H1)
+- coherence x accuracy x interval: change per second in the folded-X interaction (cf. H1)
+
+interval_c is centred on 3.5 s and in seconds, so the lower-order effects refer to the mean interval
+and the interval effects are per second.
+
+```{r}
+X = model.matrix(~ 1 + coh_z * acc_c * interval_c, conf)
+X_phi = model.matrix(~ 1, conf)
+grp = factor(conf$ID)   # cutpoints per participant
+
+standata = list(N = nrow(X),
+                S = n_distinct(conf$ID),
+                K = ncol(X),
+                K_phi = ncol(X_phi),
+                subj = as.integer(factor(conf$ID)),
+                G = nlevels(grp),
+                grp = as.integer(grp),
+                X = X,
+                X_phi = X_phi,
+                y = conf$Confidence,
+                # (Intercept), coh_z, acc_c, interval_c, coh_z:acc_c, coh_z:interval_c, acc_c:interval_c,
+                # coh_z:acc_c:interval_c, then the log precision; interval terms are per second
+                prior_mu_mean = c(rep(0, 8), 2),
+                prior_mu_sd = c(1.5, 1, 1, 0.5, 1, 0.5, 0.5, 0.5, 1.5),
+                prior_tau_sd = rep(1, 9))
+
+m9 = file.path(fit_dir, "confidence_interval.rds")
+if (file.exists(m9)) {
+  fit_conf_int = readRDS(m9)
+} else {
+  fit_conf_int = mod_ordbeta_phi$sample(data = standata,
+                                        chains = 4,
+                                        parallel_chains = 4,
+                                        iter_warmup = 1000,
+                                        iter_sampling = 1000,
+                                        adapt_delta = 0.99,
+                                        max_treedepth = 12,
+                                        init = 0,
+                                        refresh = 100)
+  fit_conf_int$save_object(m9)
+}
+fit_conf_int$summary(c("mu", "tau"))
+fit_conf_int$diagnostic_summary()
+
+mu = unclass(fit_conf_int$draws("mu", format = "matrix"))
+colnames(mu) = c(colnames(X), paste0("log_phi:", colnames(X_phi)))
+
+# acc_c = 0.5 correct, -0.5 incorrect
+effects = list(
+  "interval (confidence per second)" = list(draws = mu[, "interval_c"], prior_sd = 0.5),
+  "accuracy x interval (resolution per second)" = list(draws = mu[, "acc_c:interval_c"], prior_sd = 0.5),
+  "coherence x accuracy x interval" = list(draws = mu[, "coh_z:acc_c:interval_c"], prior_sd = 0.5),
+  "interval, correct choices" =
+    list(draws = mu[, "interval_c"] + 0.5 * mu[, "acc_c:interval_c"], prior_sd = sqrt(0.5^2 + 0.25^2)),
+  "interval, incorrect choices" =
+    list(draws = mu[, "interval_c"] - 0.5 * mu[, "acc_c:interval_c"], prior_sd = sqrt(0.5^2 + 0.25^2)))
+
+est_conf_int = imap_dfr(effects, ~ tibble(effect = .y,
+                                          mean = mean(.x$draws),
+                                          hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
+                                          p_positive = mean(.x$draws > 0),
+                                          bf10 = dnorm(0, 0, .x$prior_sd) / dlogspline(0, logspline(.x$draws))))
+est_conf_int
+```
+
+**Write-up:** A Bayesian mixed effects ordered beta regression of confidence on coherence, accuracy and
+the interval showed that, per second of interval, confidence changed by
+`r fmt_effect(est_conf_int, 1, digits = 3)` (logit scale), and the difference in confidence between correct
+and incorrect choices changed by `r fmt_effect(est_conf_int, 2, digits = 3)`. The coherence × accuracy
+interaction changed by `r fmt_effect(est_conf_int, 3, digits = 3)` per second. Per second of interval,
+confidence changed by `r fmt_effect(est_conf_int, 4, digits = 3)` after correct choices and by
+`r fmt_effect(est_conf_int, 5, digits = 3)` after incorrect choices.
+
+```{r}
+conf %>%
+  mutate(interval_mid = interval_bins[as.integer(cut(interval, interval_bins, include.lowest = TRUE))] + 0.25) %>%
+  group_by(ID, interval_mid, Accuracy) %>% summarize(v = mean(Confidence), .groups = "drop") %>%
+  group_by(interval_mid, Accuracy) %>% summarize(mean = mean(v), se = sd(v) / sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(x = interval_mid, y = mean, ymin = mean - 2 * se, ymax = mean + 2 * se, col = Accuracy)) +
+  geom_pointrange() + geom_line() +
+  scale_color_manual(values = c(Incorrect = "darkred", Correct = "darkgreen")) +
+  labs(x = "Interval (s, from stimulus onset)", y = "Confidence") +
+  theme_classic(base_size = 12)
+```
+
 # Summary of the positive control analyses
 
 ```{r, echo = FALSE}
