@@ -630,6 +630,20 @@ effects = list(
   "interval, incorrect choices" =
     list(draws = mu[, "interval_c"] - 0.5 * mu[, "acc_c:interval_c"], prior_sd = sqrt(0.5^2 + 0.25^2)))
 
+effects[["coherence x interval, correct"]] =
+  list(
+    draws = mu[, "coh_z:interval_c"] +
+      0.5 * mu[, "coh_z:acc_c:interval_c"],
+    prior_sd = sqrt(0.5^2 + (0.5 * 0.5)^2)
+  )
+
+effects[["coherence x interval, incorrect"]] =
+  list(
+    draws = mu[, "coh_z:interval_c"] -
+      0.5 * mu[, "coh_z:acc_c:interval_c"],
+    prior_sd = sqrt(0.5^2 + (0.5 * 0.5)^2)
+  )
+
 est_conf_int = imap_dfr(effects, ~ tibble(effect = .y,
                                           mean = mean(.x$draws),
                                           hdi_lower = HDInterval::hdi(.x$draws)[1], hdi_upper = HDInterval::hdi(.x$draws)[2],
@@ -645,6 +659,50 @@ and incorrect choices changed by `r fmt_effect(est_conf_int, 2, digits = 3)`. Th
 interaction changed by `r fmt_effect(est_conf_int, 3, digits = 3)` per second. Per second of interval,
 confidence changed by `r fmt_effect(est_conf_int, 4, digits = 3)` after correct choices and by
 `r fmt_effect(est_conf_int, 5, digits = 3)` after incorrect choices.
+
+## what does it mean?
+
+```{r}
+# Posterior draws of regression coefficients
+mu <- unclass(fit_conf_int$draws("mu", format = "matrix"))
+colnames(mu) <- c(colnames(X), paste0("log_phi:", colnames(X_phi)))
+
+# Reference values
+mean_conf <- mean(conf$Confidence[conf$Accuracy == "Incorrect"], na.rm = TRUE)
+
+# Mean confidence on the original scale is not used as a predictor here.
+# Instead, calculate the model's predicted confidence at the mean interval.
+#
+# Set interval_c = 0 (mean interval, 3.5 seconds)
+# coh_z = 0 (mean coherence)
+# acc_c = -0.5 (incorrect)
+
+eta <- mu[, "(Intercept)"] -
+  0.5 * mu[, "acc_c"]
+
+predicted_mean <- plogis(eta)
+
+# Predicted confidence at 3.5 seconds
+# and one second later (4.5 seconds)
+eta_1s_later <- eta +
+  mu[, "interval_c"] -
+  0.5 * mu[, "acc_c:interval_c"]
+
+predicted_1s_later <- plogis(eta_1s_later)
+
+# Difference in confidence units per second
+change <- predicted_1s_later - predicted_mean
+
+# Summarise posterior
+tibble(
+  mean_change = mean(change),
+  hdi_lower = HDInterval::hdi(change)[1],
+  hdi_upper = HDInterval::hdi(change)[2],
+  p_decrease = mean(change < 0)
+)
+
+```
+
 
 ```{r}
 conf %>%

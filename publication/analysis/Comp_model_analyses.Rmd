@@ -1,0 +1,254 @@
+---
+title: "Comp_model_analyses"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+pacman::p_load(tidyverse, posterior, HDInterval, logspline, patchwork)
+
+fit_root = here::here("publication", "analysis", "fits", "comp_model")
+seq_dir = here::here("publication", "analysis", "sequential")
+
+# prior SD on the two PDW slopes (gm[7], gm[8]) in each prior-sensitivity run (fit_seq.R)
+prior_sds = c(standard = 0.5, wide = 1, narrow = 0.25, supernarrow = 0.05, superdupernarrow = 0.01)
+ns = seq(15, 50, 5)
+bf_threshold = 30
+
+load_fit = function(prior, n) {
+  f = file.path(fit_root, prior, sprintf("%s_%d.rds", prior, n))
+  if (file.exists(f)) readRDS(f) else NULL
+}
+
+# all available fits: list[[prior]][[as.character(n)]]
+fits = lapply(names(prior_sds), function(p) {
+  l = lapply(ns, function(n) load_fit(p, n)); names(l) = ns; Filter(Negate(is.null), l)
+})
+names(fits) = names(prior_sds)
+fits = Filter(function(l) length(l) > 0, fits)
+
+final = fits$standard[["50"]]
+g = final$draws
+
+# text helpers
+hdi_txt = function(x, digits = 2)
+  sprintf(paste0("%.", digits, "f, 95%% HDI [%.", digits, "f, %.", digits, "f]"), mean(x), hdi(x)[1], hdi(x)[2])
+bf_txt = function(bf10) sprintf("BF10 = %.3f (BF01 = %.1f)", bf10, 1 / bf10)
+```
+
+# Sampler diagnostics (preregistered prior, all sequential looks)
+
+Preregistered criteria: R̂ < 1.03 and ESS > 400 for all group-level parameters, zero divergent
+transitions, no saturation of the maximum tree depth.
+
+```{r diagnostics}
+diag_tab = map_dfr(fits$standard, function(r) tibble(
+  N = r$n,
+  trials = r$n_trials,
+  draws = nrow(r$draws),
+  divergent = sum(r$diagnostics$num_divergent),
+  max_treedepth_hits = sum(r$diagnostics$num_max_treedepth),
+  min_ebfmi = min(r$diagnostics$ebfmi),
+  max_rhat = max(r$summary$rhat),
+  min_ess_bulk = min(r$summary$ess_bulk),
+  min_ess_tail = min(r$summary$ess_tail),
+  hours = r$time$total / 3600,
+  bf10_sigma_m = r$bf10_sigma_m,
+  bf10_bias = r$bf10_bias))
+
+diag_tab %>% mutate(across(where(is.double), ~ signif(.x, 3)))
+```
+
+# Group-level estimates at N = 50
+
+Parameter order: 
+1. β (evidence bias),
+2. log σ_e, 
+3. log σ_c,
+4. log σ_m (at interval = 0 s),
+5. confidence bias b_m (logit, at interval = 0 s),
+6. log κ,
+7. β_σm (change in log σ_m per second of interval),
+8. β_bm (change in confidence bias per second).
+
+The intercepts are at an interval of 0 s, which was never shown, so below they are also reported
+at the midpoint of the interval range (3.5 s).
+
+```{r estimates}
+final$summary %>% mutate(across(where(is.double), ~ signif(.x, 3)))
+
+derived = list(
+  "beta (evidence units)" = (plogis(g$`gm[1]`) - 0.5) * 2,
+  "sigma_e" = exp(g$`gm[2]`),
+  "sigma_c" = exp(g$`gm[3]`),
+  "sigma_c / sigma_e" = exp(g$`gm[3]` - g$`gm[2]`),
+  "sigma_m at 2 s" = exp(g$`gm[4]` + 2 * g$`gm[7]`),
+  "sigma_m at 3.5 s" = exp(g$`gm[4]` + 3.5 * g$`gm[7]`),
+  "sigma_m at 5 s" = exp(g$`gm[4]` + 5 * g$`gm[7]`),
+  "sigma_m 5 s / 2 s" = exp(3 * g$`gm[7]`),
+  "% change in sigma_m per s" = 100 * (exp(g$`gm[7]`) - 1),
+  "confidence bias at 3.5 s (logit)" = g$`gm[5]` + 3.5 * g$`gm[8]`,
+  "confidence bias change 2 to 5 s (logit)" = 3 * g$`gm[8]`,
+  "kappa" = exp(g$`gm[6]`))
+
+derived_tab = imap_dfr(derived, ~ tibble(quantity = .y, mean = mean(.x),
+                                         hdi_lo = hdi(.x)[1], hdi_hi = hdi(.x)[2]))
+derived_tab %>% mutate(across(where(is.double), ~ signif(.x, 3)))
+
+p_sigc_gt_sige = mean(g$`gm[3]` > g$`gm[2]`)
+```
+
+# Hypothesis tests
+
+```{r hypotheses}
+slope_sm = g$`gm[7]`
+slope_bm = g$`gm[8]`
+
+tibble(parameter = c("beta_sigma_m (H1)", "beta_bm (H2)"),
+       mean = c(mean(slope_sm), mean(slope_bm)),
+       hdi_lo = c(hdi(slope_sm)[1], hdi(slope_bm)[1]),
+       hdi_hi = c(hdi(slope_sm)[2], hdi(slope_bm)[2]),
+       p_negative = c(mean(slope_sm < 0), mean(slope_bm < 0)),
+       bf10 = c(final$bf10_sigma_m, final$bf10_bias),
+       bf01 = 1 / bf10) %>%
+  mutate(across(where(is.double), ~ signif(.x, 3)))
+```
+
+# Bayes factor across the sequential looks  and Prior sensitivity
+
+```{r bf-trajectory, fig.width = 8, fig.height = 4}
+ref_lines = tibble(y = c(1 / bf_threshold, 1, bf_threshold), lt = c("dashed", "dotted", "dashed"))
+
+bf_traj = map_dfr(fits, function(l) map_dfr(l, function(r) tibble(
+  prior = r$prior, prior_sd = r$prior_sd, N = r$n,
+  `H1: beta_sigma_m` = r$bf10_sigma_m, `H2: beta_bm` = r$bf10_bias)))  %>%
+  pivot_longer(starts_with("H"), names_to = "slope", values_to = "bf10")
+
+# one line per prior width; only the priors with fits in fits/comp_model/<prior>/ are shown
+bf_traj %>%
+  mutate(prior = fct_reorder(sprintf("%s (SD = %s)", prior, prior_sd), -prior_sd)) %>%
+  ggplot(aes(N, bf10, col = prior)) +
+  geom_hline(data = ref_lines, aes(yintercept = y, linetype = lt), show.legend = FALSE) +
+  scale_linetype_identity() +
+  geom_line() + geom_point() +
+  facet_wrap(~ slope) +
+  scale_y_log10(breaks = c(1/100, 1/30, 1/10, 1/3, 1, 3, 10, 30),
+                labels = c("1/100", "1/30", "1/10", "1/3", "1", "3", "10", "30")) +
+  scale_x_continuous(breaks = ns) +
+  labs(y = "BF10 (log scale)", x = "Participants", col = "Prior on slopes") +
+  theme_classic(base_size = 14)
+
+# BF10 at N = 50 for each prior width
+bf_traj %>% filter(N == 50) %>% pivot_wider(names_from = slope, values_from = bf10)
+
+# was the stopping threshold for H1 crossed at any look before N = 50?
+crossed_h1 = bf_traj %>% filter(prior == "standard", slope == "H1: beta_sigma_m",
+                                bf10 >= bf_threshold | bf10 <= 1 / bf_threshold)
+crossed_h1
+```
+
+
+# Posterior predictive checks
+
+```{r ppc, fig.width = 7, fig.height = 7}
+# Subject-level draws of the N = 50 fit, read from the full Stan CSVs in fits/comp_model/all_draws
+# (~1.2 GB per chain) once and cached as a small rds.
+source(here::here("publication", "analysis", "R", "ppc.R"))
+sub_file = file.path(fit_root, "standard", "standard_50_subject_draws.rds")
+if (!file.exists(sub_file) || !"confprec" %in% variables(readRDS(sub_file))) {
+  csvs = list.files(file.path(fit_root, "all_draws"), pattern = "\\.csv$", full.names = TRUE)
+  pars = c("beta", "sigma_e", "sigma_k", "sigma_m", "meta_bias", "sigmam_beta", "meta_bias_beta", "c0", "c1", "confprec")
+  saveRDS(cmdstanr::read_cmdstan_csv(csvs, variables = pars)$post_warmup_draws, sub_file)
+}
+sub_draws = readRDS(sub_file)
+fit_like = list(draws = function(pars) posterior::subset_draws(sub_draws, variable = pars))
+
+seq_data = readRDS(file.path(seq_dir, "seq_data.rds"))
+dd = seq_data$data %>% mutate(ID = factor(ID, levels = seq_data$id_order))   # same indexing as the fit
+
+# Group plot on a common axis: each participant's staircase level (rank of |coherence| within the
+# participant = target accuracy 51, 60, 70, 80, 99%), signed by motion direction. Averaged within each
+# participant first, then across participants, so every participant counts once at every point.
+# Ribbon: 95% posterior interval of the model's expected mean for these participants (parameter
+# uncertainty only). Error bars: 95% interval of the observed mean from trial noise only.
+ppc = pp_hier_trialwise(fit_like, dd, weighting = "subject", type = "expected", n_draws = 500,
+                        sub_x = "levels", group_x = "levels")
+target_acc = c("51%", "60%", "70%", "80%", "99%")
+ppc_group = ppc$group_plot +
+  scale_x_continuous(breaks = c(-5:-1, 1:5), labels = c(rev(target_acc), target_acc)) +
+  labs(x = "Staircase level (target accuracy); left: downward motion, right: upward motion")
+ppc_group
+ggsave(here::here("publication", "analysis", "results", "comp_model", "ppc_group_levels.png"),
+       ppc_group, width = 8, height = 7, dpi = 150)
+```
+
+## Participant-level posterior predictive checks
+
+Each panel is one participant: their data at their own coherence levels (no binning) against the
+prediction from their own parameters in the hierarchical model. Ribbon: 95% posterior interval of
+the participant's expected P(up) and expected confidence after each response (parameter uncertainty
+only). Points: observed means with 95% intervals from trial noise only (choices: Beta(k + 1, n - k + 1);
+confidence: ±2 SE over trials, no bar for single trials).
+
+```{r ppc-subjects, fig.width = 12, fig.height = 13, results = "hide"}
+out_dir = here::here("publication", "analysis", "results", "comp_model")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+
+ids = names(ppc$sub_plots)
+pages = split(ids, ceiling(seq_along(ids) / 9))
+
+for (k in seq_along(pages)) {
+  page = wrap_plots(lapply(pages[[k]], function(id)
+    ppc$sub_plots[[id]] +
+      labs(x = NULL, y = NULL, title = sub("^RDM_reportz_(sub[0-9]+)\\.csv$", "\\1", id)) +
+      theme_classic(base_size = 10) +
+      theme(legend.position = "none", plot.title = element_text(size = 11))),
+    ncol = 3) +
+    plot_annotation(
+      title = sprintf("Participants %d-%d of %d", (k - 1) * 9 + 1, (k - 1) * 9 + length(pages[[k]]), length(ids)),
+      caption = paste("x: signed stimulus (XD); grey: P(up); red/blue: confidence after a down/up response.",
+                      "Ribbons: 95% posterior interval of the participant's expected value; points: data with 95% trial-noise intervals."))
+  print(page)
+  ggsave(file.path(out_dir, sprintf("ppc_subjects_%d.png", k)), page, width = 12, height = 13, dpi = 150)
+}
+```
+
+# Write-up
+
+```{r text-numbers, include = FALSE}
+d = function(q) derived[[q]]
+n_looks = nrow(diag_tab)
+```
+
+All `r n_looks` fits of the preregistered model (N = `r min(diag_tab$N)` to `r max(diag_tab$N)`)
+met the preregistered convergence criteria: no divergent transitions, no transitions that
+saturated the maximum tree depth, R̂ ≤ `r sprintf("%.3f", max(diag_tab$max_rhat))` and bulk and tail
+ESS ≥ `r round(min(diag_tab$min_ess_bulk, diag_tab$min_ess_tail))` for all group-level parameters.
+Posterior predictive checks for both outcomes are shown in Figure XXX.
+
+Choice variability exceeded encoding noise. At the group mean, σ_c / σ_e was
+`r hdi_txt(d("sigma_c / sigma_e"))` (σ_e = `r hdi_txt(d("sigma_e"), 3)`;
+σ_c = `r hdi_txt(d("sigma_c"), 3)`; P(σ_c > σ_e) `r if (p_sigc_gt_sige > 0.999) "> 0.999" else sprintf("= %.3f", p_sigc_gt_sige)`).
+So with 2 s to respond, most of the variability in choices came from selecting the response rather
+than from encoding the stimulus. In the model, this extra variability is what allows confidence to
+detect errors.
+
+The Bayes factor for H1 did not reach the stopping thresholds (30 or 1/30) at any look
+(BF10 between `r sprintf("%.3f", min(diag_tab$bf10_sigma_m))` and
+`r sprintf("%.3f", max(diag_tab$bf10_sigma_m))`), so data collection stopped at the maximum of 50
+participants. At N = 50, the effect of the post-decisional window on log σ_m was
+β_σm = `r hdi_txt(slope_sm, 3)`, `r bf_txt(final$bf10_sigma_m)`. This is evidence for no change in
+metacognitive noise, but it does not reach the preregistered threshold. In the units of the
+parameter, σ_m changed by `r with(list(x = d("% change in sigma_m per s")), sprintf("%.1f%% per second of waiting (95%% HDI [%.1f, %.1f])", mean(x), hdi(x)[1], hdi(x)[2]))`,
+from `r sprintf("%.2f", mean(d("sigma_m at 2 s")))` at 2 s to
+`r sprintf("%.2f", mean(d("sigma_m at 5 s")))` at 5 s (ratio 5 s / 2 s =
+`r hdi_txt(d("sigma_m 5 s / 2 s"))`).
+
+For H2, we preregistered that the post-decisional window would not change confidence bias, tested
+by whether the 95% HDI of the group-level slope includes 0. It did: β_bm = `r hdi_txt(slope_bm, 3)`
+(logit per second), `r bf_txt(final$bf10_bias)`. Across the full 2–5 s range, this corresponds to a
+change in confidence bias of `r hdi_txt(d("confidence bias change 2 to 5 s (logit)"), 3)` logits,
+against a bias of `r hdi_txt(d("confidence bias at 3.5 s (logit)"))` at 3.5 s.
+
+We tested how sensitive the Bayes factors were to the prior by multiplying the prior SD on the
+two slopes by XXX and rerunning the analysis. This showed XXX (Figure XXX).
