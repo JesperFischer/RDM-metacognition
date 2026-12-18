@@ -57,7 +57,6 @@
       node[midway, above] {\footnotesize $\sigma_e$};
 
     % Sample point - make it a named coordinate
-    \fill[red] (axis cs:\evidencemean,0) circle (2pt);
     \coordinate (sample) at (axis cs:\evidencemean,0);
       
   \end{axis}
@@ -76,8 +75,8 @@
     axis lines=middle,
     enlargelimits=true,
     xtick={\evidencemean},
-    x tick style={red},
-    xticklabel style={red},
+    x tick style={black},
+    xticklabel style={black},
     xticklabels={\footnotesize $e_t$},
     ytick = \empty,
     yticklabels={},
@@ -111,8 +110,8 @@
     axis lines=middle,
     enlargelimits=true,
     xtick={\evidencemean},
-    x tick style={red},
-    xticklabel style={red},
+    x tick style={black},
+    xticklabel style={black},
     xticklabels={\footnotesize $e_t$},
     yticklabels={},
     ytick = \empty,
@@ -188,7 +187,7 @@
 
 
 % Arrows
-\draw[->] (m0-2-1) -- (m0-2-2);
+\draw[->] (m0-2-1) -- (m0-2-1 -| m0-2-2.west);   % horizontal, at the height of X_t
 %\draw[->] (m0-3-4) -- (m0-4-4);
 \draw[->] (ct1) -- (ct2);
 
@@ -210,14 +209,14 @@
 \coordinate (split) at (-2.5, 0.9);
 
 % Arrow from sample to split point
-\draw[->, red, dashed, line width=0.6pt] (sample) -- (split);
+\draw[->, black, dashed, line width=0.6pt] (sample) -- (split);
 
 
 % From split to f_t and m_t with right angles - stopping halfway
 \coordinate (turn_up) at (-2.5, 2.55);
 \coordinate (turn_down) at (-2.5, -0.85);
-\draw[->, red] (split) -- (turn_up) -- ($(turn_up)!0.5!(m0-1-4.west)$);
-\draw[->, red] (split) -- (turn_down) -- ($(turn_down)!0.5!(m0-3-4.west)$);
+\draw[->, black] (split) -- (turn_up) -- ($(turn_up)!0.5!(m0-1-4.west)$);
+\draw[->, black] (split) -- (turn_down) -- ($(turn_down)!0.5!(m0-3-4.west)$);
 
 
 % Split point closer to distribution
@@ -239,6 +238,11 @@
   -- (mid -| {$(a_t.west)+(-4mm,0)$}) coordinate (mr)                % step inwards, left of a_t
   -- (mr |- bl) -- (bl) -- cycle;                                    % lower right edge, bottom, left edge
 \pgfsetcornersarced{\pgfpointorigin}
+
+% Page = visible figure plus an equal 5 mm margin (the empty matrix cells otherwise stretch the
+% page to the bottom and right, so the figure sat in the top-left corner)
+\pgfresetboundingbox
+\path[use as bounding box] ($(m0-2-1.west |- bl)+(-5mm,-5mm)$) rectangle ($(ct2.east |- tl)+(5mm,5mm)$);
 
 % Outer border removed
 % \node[

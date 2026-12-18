@@ -166,19 +166,13 @@ fit_like = list(draws = function(pars) posterior::subset_draws(sub_draws, variab
 seq_data = readRDS(file.path(seq_dir, "seq_data.rds"))
 dd = seq_data$data %>% mutate(ID = factor(ID, levels = seq_data$id_order))   # same indexing as the fit
 
-# Group plot on a common axis: each participant's staircase level (rank of |coherence| within the
-# participant = target accuracy 51, 60, 70, 80, 99%), signed by motion direction. Averaged within each
-# participant first, then across participants, so every participant counts once at every point.
-# Ribbon: 95% posterior interval of the model's expected mean for these participants (parameter
-# uncertainty only). Error bars: 95% interval of the observed mean from trial noise only.
-ppc = pp_hier_trialwise(fit_like, dd, weighting = "subject", type = "expected", n_draws = 500,
-                        sub_x = "levels", group_x = "levels")
-target_acc = c("51%", "60%", "70%", "80%", "99%")
-ppc_group = ppc$group_plot +
-  scale_x_continuous(breaks = c(-5:-1, 1:5), labels = c(rev(target_acc), target_acc)) +
-  labs(x = "Staircase level (target accuracy); left: downward motion, right: upward motion")
+# Group plot: signed coherence in 10 equal-width bins; averaged within each participant first, then
+# across participants (each participant counts once). Ribbon: 95% posterior interval of the model's
+# expected bin mean for these participants. Error bars: +-2 SE across participant means.
+ppc = pp_hier_trialwise(fit_like, dd, n_bins = 10, n_draws = 500)
+ppc_group = ppc$group_plot
 ppc_group
-ggsave(here::here("publication", "analysis", "results", "comp_model", "ppc_group_levels.png"),
+ggsave(here::here("publication", "analysis", "results", "comp_model", "ppc_group_bins.png"),
        ppc_group, width = 8, height = 7, dpi = 150)
 ```
 
