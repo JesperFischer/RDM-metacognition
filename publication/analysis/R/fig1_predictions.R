@@ -110,14 +110,6 @@ sim_trials_fix_pub = function(seed, sigmam_beta, meta_bias_beta, interval_values
   ) %>% mutate(trial = 1:n())
 }
 
-# Fig 1C / supplement plot, laid out like the group posterior predictive check (Figure 3A):
-# expected confidence after an up / down response (top) and P(up) (bottom) against signed coherence,
-# at a short and a long interval. c_mu and theta are expected values, so there is no noise to show.
-#   scenarios: "H1" (sigma_m changes with the interval), "H2" (bias changes; control), or both.
-#   h1_slope: change in log sigma_m per s. Default: sigma_m halves from 2 to 5 s.
-#   h2_slope: change in confidence bias (logit) per s. Default: +0.6 logit from 2 to 5 s.
-#   base_size: text size in pt; 9 suits the 6.5 x 6 cm print size, e.g.
-#     ggsave(file, plot, width = 6.5, height = 6, units = "cm", dpi = 300)
 fig1_predictions = function(scenarios = c("H1", "H2"), h1_slope = log(0.5) / 3, h2_slope = 0.2,
                             windows = c(2, 5), reps = 60, seed = 1997, base_size = 9){
   scenarios = match.arg(scenarios, c("H1", "H2"), several.ok = TRUE)

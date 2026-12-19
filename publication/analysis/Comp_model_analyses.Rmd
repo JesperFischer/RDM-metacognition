@@ -116,7 +116,7 @@ tibble(parameter = c("beta_sigma_m (H1)", "beta_bm (H2)"),
 
 # Bayes factor across the sequential looks  and Prior sensitivity
 
-```{r bf-trajectory, fig.width = 8, fig.height = 4}
+```{r bf-trajectory, fig.width = 7, fig.height = 6}
 ref_lines = tibble(y = c(1 / bf_threshold, 1, bf_threshold), lt = c("dashed", "dotted", "dashed"))
 
 bf_traj = map_dfr(fits, function(l) map_dfr(l, function(r) tibble(
@@ -125,18 +125,29 @@ bf_traj = map_dfr(fits, function(l) map_dfr(l, function(r) tibble(
   pivot_longer(starts_with("H"), names_to = "slope", values_to = "bf10")
 
 # one line per prior width; only the priors with fits in fits/comp_model/<prior>/ are shown
+# (looks that are not fitted yet are NA, so the line breaks there instead of bridging the gap).
+# N = 0: no data, posterior = prior, so BF10 = 1 for every prior width (plot only, not in the tables)
 bf_traj %>%
-  mutate(prior = fct_reorder(sprintf("%s (SD = %s)", prior, prior_sd), -prior_sd)) %>%
+  bind_rows(distinct(bf_traj, prior, prior_sd, slope) %>% mutate(N = 0L, bf10 = 1)) %>%
+  complete(nesting(prior, prior_sd), slope, N = c(0, ns)) %>%
+  mutate(prior = fct_reorder(sprintf("%s (SD = %s)", prior, prior_sd), -prior_sd),
+         # spread the overlapping N = 0 points a little (fixed offsets, in legend order)
+         N = if_else(N == 0, (as.integer(prior) - (nlevels(prior) + 1) / 2) * 0.8, as.numeric(N))) %>%
   ggplot(aes(N, bf10, col = prior)) +
   geom_hline(data = ref_lines, aes(yintercept = y, linetype = lt), show.legend = FALSE) +
   scale_linetype_identity() +
   geom_line() + geom_point() +
-  facet_wrap(~ slope) +
+  facet_wrap(~ slope, ncol = 1) +
   scale_y_log10(breaks = c(1/100, 1/30, 1/10, 1/3, 1, 3, 10, 30),
                 labels = c("1/100", "1/30", "1/10", "1/3", "1", "3", "10", "30")) +
-  scale_x_continuous(breaks = ns) +
+  scale_x_continuous(breaks = c(0, ns)) +
   labs(y = "BF10 (log scale)", x = "Participants", col = "Prior on slopes") +
-  theme_classic(base_size = 14)
+  theme_classic(base_size = 14) +
+  # legend in the empty upper-right corner of the H1 panel (between BF10 = 1 and 30)
+  theme(legend.position = "inside", legend.position.inside = c(0.99, 0.955),
+        legend.justification = c(1, 1), legend.background = element_blank(),
+        legend.title = element_text(size = 11), legend.text = element_text(size = 10),
+        legend.key.height = unit(0.4, "cm"), legend.margin = margin(0, 0, 0, 0))
 
 # BF10 at N = 50 for each prior width
 bf_traj %>% filter(N == 50) %>% pivot_wider(names_from = slope, values_from = bf10)
